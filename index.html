@@ -95,7 +95,7 @@ textarea{resize:vertical;min-height:90px;font-family:ui-monospace,SFMono-Regular
 .modal-content{width:min(100%,460px);max-height:88vh;overflow:auto;background:linear-gradient(180deg,#111d2f,#0b1220);border:1px solid var(--border-strong);border-radius:22px;padding:18px;box-shadow:var(--shadow)}
 .modal-title-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:13px}.modal-title{font-size:16px;font-weight:900}
 .modal-actions{display:flex;gap:8px;margin-top:14px}.modal-actions .btn{flex:1}
-.manage-prod-item,.trash-item{display:flex;justify-content:space-between;align-items:center;gap:8px;background:var(--bg-soft);padding:10px;border-radius:13px;margin-bottom:8px;border:1px solid var(--border)}
+.manage-prod-item,.trash-item{display:flex;justify-content:space-between;align-items:center;gap:8px;background:rgba(148,163,184,.05);padding:10px;border-radius:13px;margin-bottom:8px;border:1px solid var(--border)}
 .detail-sheet{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:2300;display:none;align-items:flex-end;justify-content:center}.detail-sheet.active{display:flex}
 .detail-panel{width:min(100%,640px);max-height:88vh;overflow:auto;background:linear-gradient(180deg,#111d2f,#0b1220);border:1px solid var(--border-strong);border-bottom:0;border-radius:24px 24px 0 0;padding:10px 14px calc(18px + env(safe-area-inset-bottom));box-shadow:0 -20px 48px rgba(0,0,0,.35)}
 .detail-handle{width:42px;height:4px;border-radius:999px;background:#334155;margin:0 auto 14px}.detail-code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:24px;font-weight:950;letter-spacing:.4px;word-break:break-all}.detail-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px}.detail-box{background:rgba(148,163,184,.05);border:1px solid rgba(148,163,184,.08);padding:10px;border-radius:13px}.detail-box .label{font-size:9px;color:var(--muted)}.detail-box .value{font-size:12px;margin-top:3px;word-break:break-word}.detail-actions{display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:7px;margin-top:14px}
@@ -117,7 +117,7 @@ textarea{resize:vertical;min-height:90px;font-family:ui-monospace,SFMono-Regular
   </div>
 </div>
 
-<div id="app-content">
+<div id="app-content" style="display:none">
   <header class="app-header">
     <div class="brand">
       <div class="brand-mark">
@@ -195,7 +195,7 @@ textarea{resize:vertical;min-height:90px;font-family:ui-monospace,SFMono-Regular
       <div class="search-row">
         <div class="search-box">
           <span class="search-icon">⌕</span>
-          <input id="code-search" class="search-input" placeholder="ابحث في الصفحة أو أدخل كودًا كاملًا..." oninput="applyProductPageSearch()">
+          <input id="code-search" class="search-input" placeholder="ابحث في الصفحة أو اضغط ↯ للبحث الشامل..." oninput="applyProductPageSearch()">
           <button id="code-search-clear" class="clear-search" onclick="clearCodeSearch()">×</button>
         </div>
         <button class="icon-btn" onclick="runExactProductSearch()" aria-label="بحث شامل">↯</button>
@@ -318,7 +318,12 @@ const auth=firebase.auth();
 const db=firebase.firestore();
 
 let productsMap={"متجر تطبيقات بلس":15,"أكواد GPS":25};
-let allCodesForStats=[];
+let allCodesForStats=null;
+let allCodesLoading=null;
+let dashboardStats=null;
+let productStatsCache={};
+let productStatsPromises={};
+let expiryMigrationPromise=null;
 let currentProduct=null;
 let currentProductFilter='all';
 let currentPageSize=50;
@@ -330,16 +335,99 @@ let pageHasNext=false;
 let productPageRequestId=0;
 let unsubscribeProducts=null;
 
+// ============ دوال مساعدة ============
+function formatNumber(n){
+  n = Number(n) || 0;
+  return n.toLocaleString('ar-SA');
+}
+
+function normalizeCodeForCompare(code){
+  return String(code || '').trim().toLowerCase();
+}
+
+function getActivatedDate(v){
+  if(!v) return null;
+  if(typeof v.toDate === 'function') return v.toDate();
+  if(v._seconds) return new Date(v._seconds * 1000);
+  if(v instanceof Date) return v;
+  if(typeof v === 'string' && v) return new Date(v);
+  if(v.seconds) return new Date(v.seconds * 1000);
+  return null;
+}
+
+function formatActivatedAt(v){
+  const d = getActivatedDate(v);
+  if(!d || isNaN(d.getTime())) return '—';
+  return d.toLocaleDateString('ar-SA', {year:'numeric', month:'long', day:'numeric'});
+}
+
+function formatDate(v){
+  const d = getActivatedDate(v);
+  if(!d || isNaN(d.getTime())) return '—';
+  return d.toLocaleDateString('ar-SA');
+}
+
+function isCodeExpired(item){
+  if(!item || !item.sold) return false;
+  let expireDate = null;
+  if(item.expiresAt){
+    if(typeof item.expiresAt.toDate === 'function') expireDate = item.expiresAt.toDate();
+    else if(item.expiresAt._seconds) expireDate = new Date(item.expiresAt._seconds * 1000);
+    else if(item.expiresAt.seconds) expireDate = new Date(item.expiresAt.seconds * 1000);
+    else if(item.expiresAt instanceof Date) expireDate = item.expiresAt;
+    else if(typeof item.expiresAt === 'string') expireDate = new Date(item.expiresAt);
+  }
+  if(!expireDate || isNaN(expireDate.getTime())){
+    const d = getActivatedDate(item.activated_at);
+    if(!d || isNaN(d.getTime())) return false;
+    expireDate = new Date(d.getTime());
+    const duration = String(item.duration || '');
+    if(duration.includes('شهري')) expireDate.setMonth(expireDate.getMonth() + 1);
+    else expireDate.setFullYear(expireDate.getFullYear() + 1);
+  }
+  return expireDate.getTime() < Date.now();
+}
+
+function updateProductSelects(){
+  const selects = [
+    document.getElementById('add-product'),
+    document.getElementById('edit-product-type')
+  ];
+  const names = Object.keys(productsMap);
+  selects.forEach(select => {
+    if(!select) return;
+    const currentValue = select.value;
+    select.innerHTML = '';
+    if(!names.length){
+      const opt = document.createElement('option');
+      opt.value = '';
+      opt.textContent = 'لا توجد منتجات';
+      select.appendChild(opt);
+      return;
+    }
+    names.forEach(name => {
+      const opt = document.createElement('option');
+      opt.value = name;
+      opt.textContent = name;
+      select.appendChild(opt);
+    });
+    if(currentValue && names.includes(currentValue)) select.value = currentValue;
+  });
+}
+
+// ============ المصادقة ============
 function login(){
   const email=document.getElementById('login-email').value.trim();
   const password=document.getElementById('login-password').value;
   if(!email||!password)return showToast('أدخل البريد وكلمة المرور');
   auth.signInWithEmailAndPassword(email,password).catch(err=>showToast('تعذر تسجيل الدخول'));
 }
+
 function logout(){
   if(unsubscribeProducts){unsubscribeProducts();unsubscribeProducts=null;}
   auth.signOut();
 }
+
 auth.onAuthStateChanged(async user=>{
   if(user){
     document.getElementById('login-screen').classList.add('hidden');
@@ -349,11 +437,13 @@ auth.onAuthStateChanged(async user=>{
     navigateHome();
   }else{
     if(unsubscribeProducts){unsubscribeProducts();unsubscribeProducts=null;}
+    allCodesForStats=null;allCodesLoading=null;dashboardStats=null;productStatsCache={};productStatsPromises={};
     document.getElementById('login-screen').classList.remove('hidden');
     document.getElementById('app-content').style.display='none';
   }
 });
 
+// ============ إعدادات المنتجات ============
 function startProductSettingsListener(){
   if(unsubscribeProducts)unsubscribeProducts();
   unsubscribeProducts=db.collection('settings').doc('categories_v2').onSnapshot(doc=>{
@@ -365,83 +455,125 @@ function startProductSettingsListener(){
   },err=>showToast('تعذر الاتصال بإعدادات المنتجات'));
 }
 
+// ============ الإحصائيات ============
 async function refreshStats(){
   try{
-    const snap=await db.collection('products').get();
-    allCodesForStats=snap.docs.map(d=>({id:d.id,...d.data()}));
+    await ensureExpiryMigration();
+    dashboardStats=await loadDashboardAggregates();
     renderDashboardStats();
+    await warmProductStats(Object.keys(productsMap));
     renderProductList();
-  }catch(err){
-    console.error(err);
-    showToast('تعذر تحميل الإحصائيات');
-  }
+  }catch(err){console.error(err);showToast('تعذر تحميل الإحصائيات')}
 }
 
-function updateProductSelects(){
-  const add=document.getElementById('add-product');
-  const edit=document.getElementById('edit-product-type');
-  add.innerHTML='';edit.innerHTML='';
-  Object.keys(productsMap).forEach(p=>{
-    const a=document.createElement('option');a.value=p;a.textContent=p;add.appendChild(a);
-    const e=document.createElement('option');e.value=p;e.textContent=p;edit.appendChild(e);
-  });
-  onAddProductChange();onEditProductChange();
+function getDateKey(d){return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`}
+
+function firestoreValue(value){
+  if(typeof value==='boolean')return {booleanValue:value};
+  if(typeof value==='number')return Number.isInteger(value)?{integerValue:String(value)}:{doubleValue:value};
+  if(value instanceof Date)return {timestampValue:value.toISOString()};
+  return {stringValue:String(value)};
 }
 
-function formatNumber(value){return new Intl.NumberFormat('ar-SA',{maximumFractionDigits:2}).format(Number(value)||0)}
-function getActivatedDate(value){
-  if(!value)return null;
-  if(typeof value.toDate==='function')return value.toDate();
-  if(typeof value==='number'){const d=new Date(value);return isNaN(d.getTime())?null:d}
-  if(typeof value==='string'){const d=new Date(value.replace(' ','T'));return isNaN(d.getTime())?null:d}
-  return null;
+function fieldFilter(field,op,value){return {fieldFilter:{field:{fieldPath:field},op,value:firestoreValue(value)}}}
+function andFilter(filters){return !filters.length?null:(filters.length===1?filters[0]:{compositeFilter:{op:'AND',filters}})}
+
+async function runAggregation(filters,aggregations){
+  const user=auth.currentUser;if(!user)throw new Error('unauthenticated');
+  const token=await user.getIdToken();
+  const structured={from:[{collectionId:'products'}]};const where=andFilter(filters);if(where)structured.where=where;
+  const body={structuredAggregationQuery:{structuredQuery:structured,aggregations:aggregations.map(a=>a.kind==='count'?{alias:a.alias,count:{}}:{alias:a.alias,sum:{field:{fieldPath:a.field}}})}};
+  const url=`https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/(default):runAggregationQuery?key=${encodeURIComponent(firebaseConfig.apiKey)}`;
+  const res=await fetch(url,{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify(body)});
+  if(!res.ok)throw new Error(`aggregation ${res.status}`);
+  const lines=(await res.text()).split('\n').filter(Boolean);
+  for(const line of lines){const obj=JSON.parse(line);const fields=obj.result?.aggregateFields;if(fields)return Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,Number(v.integerValue??v.doubleValue??0)]))}
+  return {};
 }
-function formatActivatedAt(value){
-  const d=getActivatedDate(value); if(!d)return value?String(value):'';
-  const pad=n=>String(n).padStart(2,'0');
-  return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+
+async function aggregateCount(filters){const r=await runAggregation(filters,[{alias:'count',kind:'count'}]);return Number(r.count||0)}
+async function aggregateSum(filters,field){const r=await runAggregation(filters,[{alias:'sum',kind:'sum',field}]);return Number(r.sum||0)}
+
+async function loadDashboardAggregates(){
+  const active=[fieldFilter('deleted','EQUAL',false)],sold=[...active,fieldFilter('sold','EQUAL',true)],paid=[...sold,fieldFilter('paid','EQUAL',true)],unpaid=[...sold,fieldFilter('paid','EQUAL',false)];
+  const now=new Date(),start=new Date(now.getFullYear(),now.getMonth(),now.getDate()),end=new Date(start.getTime()+86400000);
+  const today=[...sold,fieldFilter('activated_at','GREATER_THAN_OR_EQUAL',start),fieldFilter('activated_at','LESS_THAN',end)],expired=[...sold,fieldFilter('expiresAt','LESS_THAN_OR_EQUAL',now)];
+  const [total,soldCount,revenue,cost,unpaidSum,todaySales,todayRevenue,expiredCount]=await Promise.all([
+    aggregateCount(active),aggregateCount(sold),aggregateSum(paid,'price'),aggregateSum(paid,'cost'),
+    aggregateSum(unpaid,'price'),aggregateCount(today),aggregateSum(today,'price'),aggregateCount(expired)
+  ]);
+  return {total,sold:soldCount,available:Math.max(0,total-soldCount),revenue,profit:revenue-cost,unpaid:unpaidSum,todaySales,todayRevenue,expired:expiredCount,updatedAt:Date.now()};
 }
-function isCodeExpired(item){
-  if(!item||item.sold!==true)return false;
-  const start=getActivatedDate(item.activated_at); if(!start)return false;
-  const end=new Date(start.getTime());
-  const duration=String(item.duration||'').trim();
-  if(duration.includes('شهري'))end.setMonth(end.getMonth()+1); else end.setFullYear(end.getFullYear()+1);
-  return end.getTime()<=Date.now();
+
+async function ensureExpiryMigration(){
+  if(expiryMigrationPromise)return expiryMigrationPromise;
+  expiryMigrationPromise=(async()=>{
+    const metaRef=db.collection('settings').doc('maintenance_v3'),meta=await metaRef.get();
+    if(meta.exists&&meta.data().expiresAtMigrated===true)return;
+    let cursor=null;
+    while(true){
+      let q=db.collection('products').where('sold','==',true).limit(400);
+      if(cursor)q=q.startAfter(cursor);
+      const snap=await q.get();if(!snap.docs.length)break;
+      const batch=db.batch();let writes=0;
+      snap.docs.forEach(doc=>{
+        const item=doc.data();if(item.deleted===true)return;
+        const start=getActivatedDate(item.activated_at);if(!start)return;
+        const end=new Date(start.getTime());
+        if(String(item.duration||'').includes('شهري'))end.setMonth(end.getMonth()+1);
+        else end.setFullYear(end.getFullYear()+1);
+        batch.update(doc.ref,{expiresAt:firebase.firestore.Timestamp.fromDate(end)});writes++;
+      });
+      if(writes)await batch.commit();
+      cursor=snap.docs[snap.docs.length-1];
+      if(snap.docs.length<400)break;
+    }
+    await metaRef.set({expiresAtMigrated:true,updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});
+  })().catch(e=>{expiryMigrationPromise=null;throw e});
+  return expiryMigrationPromise;
 }
-function normalizeCodeForCompare(code){return String(code||'').trim().toLowerCase()}
+
+async function ensureAllCodesLoaded(){
+  if(Array.isArray(allCodesForStats))return allCodesForStats;
+  if(allCodesLoading)return allCodesLoading;
+  allCodesLoading=db.collection('products').get().then(s=>{
+    allCodesForStats=s.docs.map(d=>({id:d.id,...d.data()}));
+    return allCodesForStats;
+  }).catch(e=>{allCodesLoading=null;throw e});
+  return allCodesLoading;
+}
+
+function invalidateAllCodesCache(){allCodesForStats=null;allCodesLoading=null}
+
+async function getProductStats(name){
+  if(productStatsCache[name])return productStatsCache[name];
+  if(productStatsPromises[name])return productStatsPromises[name];
+  productStatsPromises[name]=(async()=>{
+    const active=[fieldFilter('deleted','EQUAL',false),fieldFilter('product_name','EQUAL',name)];
+    const sold=[...active,fieldFilter('sold','EQUAL',true)];
+    const [total,soldCount]=await Promise.all([aggregateCount(active),aggregateCount(sold)]);
+    const d={total,available:Math.max(0,total-soldCount),sold:soldCount};
+    productStatsCache[name]=d;delete productStatsPromises[name];return d;
+  })().catch(e=>{delete productStatsPromises[name];console.warn('product stats',name,e);return {total:0,available:0,sold:0}});
+  return productStatsPromises[name];
+}
+
+async function warmProductStats(names){await Promise.all([...new Set(names)].map(getProductStats))}
 
 function renderDashboardStats(){
-  const items=allCodesForStats.filter(i=>i.deleted!==true);
-  let total=0,sold=0,available=0,revenue=0,profit=0,expired=0,unpaid=0;
-  let todaySales=0,todayRevenue=0;
-  const today=new Date(); const key=`${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`;
-  for(const item of items){
-    total++;
-    const isSold=item.sold===true,isPaid=item.paid!==false,price=Number(item.price)||0,cost=item.cost!=null?Number(item.cost)||0:Number(productsMap[item.product_name])||0;
-    if(isSold){
-      sold++;
-      if(isPaid){revenue+=price;profit+=price-cost}else unpaid+=price;
-      if(isCodeExpired(item))expired++;
-      const d=getActivatedDate(item.activated_at);
-      if(d){
-        const dk=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
-        if(dk===key){todaySales++;todayRevenue+=price}
-      }
-    }else available++;
-  }
-  document.getElementById('stat-total').textContent=formatNumber(total);
-  document.getElementById('stat-sold').textContent=formatNumber(sold);
-  document.getElementById('stat-available').textContent=formatNumber(available);
-  document.getElementById('stat-revenue').textContent=`${formatNumber(revenue)} ر.س`;
-  document.getElementById('stat-profit').textContent=`${formatNumber(profit)} ر.س`;
-  document.getElementById('stat-expired').textContent=formatNumber(expired);
-  document.getElementById('dashboard-updated').textContent=`${todaySales} عملية اليوم`;
-  renderInsights(unpaid,todaySales,todayRevenue,expired);
+  const s=dashboardStats||{total:0,sold:0,available:0,revenue:0,profit:0,unpaid:0,todaySales:0,todayRevenue:0,expired:0};
+  document.getElementById('stat-total').textContent=formatNumber(s.total);
+  document.getElementById('stat-sold').textContent=formatNumber(s.sold);
+  document.getElementById('stat-available').textContent=formatNumber(s.available);
+  document.getElementById('stat-revenue').textContent=`${formatNumber(s.revenue)} ر.س`;
+  document.getElementById('stat-profit').textContent=`${formatNumber(s.profit)} ر.س`;
+  document.getElementById('stat-expired').textContent=formatNumber(s.expired);
+  document.getElementById('dashboard-updated').textContent=`${formatNumber(s.todaySales)} عملية اليوم`;
+  renderInsights(s.unpaid||0,s.todaySales||0,s.todayRevenue||0,s.expired||0);
 }
 
 function renderInsights(unpaid,todaySales,todayRevenue,expired){
-  const box=document.getElementById('insights'); box.innerHTML='';
+  const box=document.getElementById('insights');box.innerHTML='';
   const notes=[];
   if(todaySales)notes.push({title:'مبيعات اليوم',text:`تم تسجيل ${formatNumber(todaySales)} عملية بقيمة ${formatNumber(todayRevenue)} ر.س.`,tone:'var(--success)'});
   else notes.push({title:'لا توجد مبيعات اليوم',text:'لم يتم تسجيل عملية بيع اليوم حتى الآن.',tone:'var(--info)'});
@@ -458,90 +590,91 @@ function renderInsights(unpaid,todaySales,todayRevenue,expired){
   });
 }
 
+// ============ التنقل ============
 function navigateHome(){
-  showView('home');
-  setNav(0);
-  currentProduct=null;
+  showView('home');setNav(0);currentProduct=null;
   window.scrollTo({top:0,behavior:'smooth'});
   renderProductList();
 }
+
 function navigateProducts(){
-  showView('products');
-  setNav(1);
+  showView('products');setNav(1);
   window.scrollTo({top:0,behavior:'smooth'});
   renderProductList();
 }
+
 function navigateProduct(product){
-  currentProduct=product;
-  currentProductFilter='all';
-  currentPage=1;
+  currentProduct=product;currentProductFilter='all';currentPage=1;
   currentPageSize=Number(document.getElementById('page-size').value)||50;
-  pageCursorStack=[null];
-  currentLastCursor=null;
-  pageHasNext=false;
-  productPageRequestId++;
-  setNav(-1);
-  showView('product');
-  renderProductHero();
-  loadProductPage();
+  pageCursorStack=[null];currentLastCursor=null;pageHasNext=false;
+  productPageRequestId++;setNav(-1);showView('product');
+  renderProductHero();loadProductPage();
 }
+
 function showView(name){
   document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
   document.getElementById(`view-${name}`).classList.add('active');
   updateHeaderForView(name);
 }
+
 function updateHeaderForView(name){
   const add=document.querySelector('.app-header .icon-btn.primary');
   if(add)add.style.display=name==='product'?'none':'grid';
 }
+
 function setNav(index){
   document.querySelectorAll('.nav-item').forEach((b,i)=>b.classList.toggle('active',i===index));
 }
+
 function focusGlobalSearch(){
   setNav(2);
-  if(document.getElementById('view-product').classList.contains('active')) document.getElementById('code-search').focus();
+  if(document.getElementById('view-product').classList.contains('active'))document.getElementById('code-search').focus();
   else{navigateProducts();setTimeout(()=>document.getElementById('products-search').focus(),180);}
 }
+
 function openMoreSheet(){document.getElementById('moreSheet').classList.add('active')}
 function closeMoreSheet(){document.getElementById('moreSheet').classList.remove('active')}
 
-function renderProductList(){
+// ============ عرض المنتجات ============
+async function renderProductList(){
   const q=((document.getElementById('products-search')?.value||document.getElementById('home-product-search')?.value)||'').trim().toLowerCase();
   const targets=[document.getElementById('products-list'),document.getElementById('home-products')];
-  targets.forEach(t=>{if(t)t.innerHTML=''});
+  targets.forEach(t=>{if(t)t.innerHTML='<div class="loading"><span class="spinner"></span>جارٍ تحميل المنتجات...</div>'});
   const names=Object.keys(productsMap).filter(p=>p.toLowerCase().includes(q));
   document.getElementById('products-count-label').textContent=`${names.length} منتج`;
-  const statsBy={};
-  for(const item of allCodesForStats){
-    if(item.deleted)continue;
-    const s=statsBy[item.product_name]||{total:0,available:0,sold:0};
-    s.total++; item.sold===true?s.sold++:s.available++; statsBy[item.product_name]=s;
-  }
+  await warmProductStats(names);
+  targets.forEach(t=>{if(t)t.innerHTML=''});
   names.forEach(p=>{
-    const s=statsBy[p]||{total:0,available:0,sold:0};
+    const s=productStatsCache[p]||{total:0,available:0,sold:0};
     document.getElementById('products-list')?.appendChild(createProductTile(p,s));
     document.getElementById('home-products')?.appendChild(createProductTile(p,s));
   });
   if(!names.length){
-    const empty=document.createElement('div');empty.className='empty-state';empty.textContent='لا توجد منتجات مطابقة.';document.getElementById('products-list')?.appendChild(empty.cloneNode(true));document.getElementById('home-products')?.appendChild(empty);
+    const empty=document.createElement('div');empty.className='empty-state';empty.textContent='لا توجد منتجات مطابقة.';
+    document.getElementById('products-list')?.appendChild(empty.cloneNode(true));
+    document.getElementById('home-products')?.appendChild(empty);
   }
   updateProductSearchClear();
 }
+
 function createProductTile(p,s){
   const tile=document.createElement('div');tile.className='product-tile';tile.onclick=()=>navigateProduct(p);
   const icon=document.createElement('div');icon.className='product-icon';icon.textContent='▣';
   const body=document.createElement('div');body.className='product-body';
   const name=document.createElement('div');name.className='product-name';name.textContent=p;
-  const meta=document.createElement('div');meta.className='product-meta';meta.textContent=`${formatNumber(s.total)} كود • ${formatNumber(s.available)} متوفر • ${formatNumber(s.sold)} مباع • تكلفة ${formatNumber(productsMap[p])} ر.س`;
+  const meta=document.createElement('div');meta.className='product-meta';
+  meta.textContent=`${formatNumber(s.total)} كود • ${formatNumber(s.available)} متوفر • ${formatNumber(s.sold)} مباع • تكلفة ${formatNumber(productsMap[p])} ر.س`;
   body.append(name,meta);
   const arrow=document.createElement('div');arrow.className='product-arrow';arrow.textContent='‹';
-  tile.append(icon,body,arrow); return tile;
+  tile.append(icon,body,arrow);return tile;
 }
+
 function updateProductSearchClear(){
   const a=document.getElementById('home-product-search'),b=document.getElementById('products-search');
   if(a)document.getElementById('home-clear').style.display=a.value?'grid':'none';
   if(b)document.getElementById('products-clear').style.display=b.value?'grid':'none';
 }
+
 function clearProductSearch(){document.getElementById('home-product-search').value='';renderProductList()}
 function clearProductsSearch(){document.getElementById('products-search').value='';renderProductList()}
 
@@ -553,87 +686,90 @@ function renderProductHero(){
   document.getElementById('product-page-number').textContent=String(currentPage);
 }
 
+// ============ تحميل الأكواد ============
 async function loadProductPage(){
   if(!currentProduct)return;
   const req=++productPageRequestId;
   const loading=document.getElementById('product-loading');
   const list=document.getElementById('product-code-list');
-  loading.classList.remove('hidden'); list.innerHTML=''; document.getElementById('product-search-note').classList.add('hidden');
+  loading.classList.remove('hidden');list.innerHTML='';
+  document.getElementById('product-search-note').classList.add('hidden');
   try{
-    const search=String(document.getElementById('code-search').value||'').trim();
-    if(search&&search.length>=3){
-      // Keep normal typing local; exact search is handled explicitly by the search button.
-    }
-    let query=db.collection('products').where('product_name','==',currentProduct).limit(currentPageSize);
+    let query=db.collection('products').where('product_name','==',currentProduct);
+    if(currentProductFilter==='available')query=query.where('sold','==',false);
+    else if(currentProductFilter==='sold'||currentProductFilter==='unpaid'||currentProductFilter==='expired')query=query.where('sold','==',true);
     const cursor=pageCursorStack[currentPage-1];
     if(cursor)query=query.startAfter(cursor);
-    const snap=await query.get();
+    const snap=await query.limit(currentPageSize).get();
     if(req!==productPageRequestId)return;
-    currentPageItems=snap.docs.map(d=>({id:d.id,...d.data()})).filter(item=>item.deleted!==true);
+    let items=snap.docs.map(d=>({id:d.id,...d.data()})).filter(x=>x.deleted!==true);
+    if(currentProductFilter==='unpaid')items=items.filter(x=>x.paid===false);
+    else if(currentProductFilter==='expired')items=items.filter(x=>isCodeExpired(x));
+    currentPageItems=items;
     currentLastCursor=snap.docs.length?snap.docs[snap.docs.length-1]:null;
     pageHasNext=snap.docs.length===currentPageSize;
     document.getElementById('product-page-visible').textContent=formatNumber(currentPageItems.length);
     document.getElementById('page-label').textContent=`الصفحة ${currentPage}`;
+    document.getElementById('product-page-number').textContent=String(currentPage);
     document.getElementById('prev-page').disabled=currentPage<=1;
     document.getElementById('next-page').disabled=!pageHasNext;
     renderCurrentCodePage();
-  }catch(err){
-    console.error(err);
-    if(err&&String(err.message||'').toLowerCase().includes('index')) showToast('Firestore يحتاج Index لهذا الاستعلام. راجع Console');
-    else showToast('تعذر تحميل أكواد المنتج');
-  }finally{loading.classList.add('hidden')}
+  }catch(e){
+    console.error(e);
+    showToast('تعذر تحميل أكواد المنتج');
+  }finally{
+    loading.classList.add('hidden');
+  }
 }
+
 function renderCurrentCodePage(){
   const list=document.getElementById('product-code-list');list.innerHTML='';
   const q=(document.getElementById('code-search').value||'').trim().toLowerCase();
   let items=currentPageItems.slice();
-  if(q){
-    items=items.filter(item=>{
-      const hay=[item.code,item.customer_name,item.customer_phone].map(v=>String(v||'').toLowerCase()).join(' ');
-      return hay.includes(q);
-    });
-  }
-  if(currentProductFilter==='expired')items=items.filter(isCodeExpired);
+  if(q)items=items.filter(item=>[item.code,item.customer_name,item.customer_phone].map(v=>String(v||'').toLowerCase()).join(' ').includes(q));
   if(!items.length){
     const note=document.getElementById('product-search-note');
-    note.textContent=q?'لا توجد نتيجة داخل الصفحة الحالية. جرّب البحث الشامل من زر ↯.':'لا توجد أكواد في هذه الصفحة.';
+    note.textContent=q?'لا توجد نتيجة داخل الصفحة الحالية. استخدم البحث الشامل للبحث في المنتج كاملًا.':'لا توجد أكواد في هذه الصفحة.';
     note.classList.remove('hidden');
     return;
   }
   items.forEach(item=>list.appendChild(createCodeRow(item)));
 }
+
 function createCodeRow(item){
-  const row=document.createElement('div');row.className='code-row';row.onclick=e=>{
-    if(e.target.closest('button'))return;
-    openDetailSheet(item);
-  };
+  const row=document.createElement('div');row.className='code-row';
+  row.onclick=e=>{if(e.target.closest('button'))return;openDetailSheet(item)};
   const top=document.createElement('div');top.className='code-row-top';
   const main=document.createElement('div');main.className='row-main';
   const code=document.createElement('div');code.className='row-code';code.textContent=item.code||'—';
   const sub=document.createElement('div');sub.className='row-sub';
   sub.textContent=item.sold===true?(item.customer_name||item.customer_phone||'مباع'):'متوفر';
   main.append(code,sub);
-  const copy=document.createElement('button');copy.className='icon-btn';copy.style.width='38px';copy.style.height='38px';copy.textContent='⧉';copy.onclick=()=>copyCode(item.code);
+  const copy=document.createElement('button');copy.className='icon-btn';
+  copy.style.width='38px';copy.style.height='38px';copy.textContent='⧉';
+  copy.onclick=()=>copyCode(item.code);
   top.append(main,copy);row.appendChild(top);
   const badges=document.createElement('div');badges.className='row-badges';
   badges.appendChild(makeBadge(item.sold?'مباع':'متوفر',item.sold?'badge-sold':'badge-available'));
   if(item.sold)badges.appendChild(makeBadge(item.paid!==false?'تم السداد':'غير مسدد',item.paid!==false?'badge-paid':'badge-unpaid'));
   badges.appendChild(makeBadge(item.product_name==='متجر تطبيقات بلس'?'سنة':(item.duration||'سنة'),'badge-duration'));
   if(isCodeExpired(item))badges.appendChild(makeBadge('منتهي','badge-expired'));
-  row.appendChild(badges);
-  return row;
+  row.appendChild(badges);return row;
 }
+
 function makeBadge(text,cls){const b=document.createElement('span');b.className=`badge ${cls}`;b.textContent=text;return b}
 
-function applyProductPageSearch(){
-  updateCodeSearchClear();renderCurrentCodePage();
-}
-function clearCodeSearch(){document.getElementById('code-search').value='';updateCodeSearchClear();renderCurrentCodePage()}
+function applyProductPageSearch(){updateCodeSearchClear();renderCurrentCodePage()}
+function clearCodeSearch(){document.getElementById('code-search').value='';updateCodeSearchClear();document.getElementById('product-search-note').classList.add('hidden');renderCurrentCodePage()}
 function updateCodeSearchClear(){document.getElementById('code-search-clear').style.display=document.getElementById('code-search').value?'grid':'none'}
+
 function setProductFilter(filter,btn){
-  currentProductFilter=filter;document.querySelectorAll('#product-filters .filter-chip').forEach(b=>b.classList.remove('active'));btn.classList.add('active');
+  currentProductFilter=filter;
+  document.querySelectorAll('#product-filters .filter-chip').forEach(b=>b.classList.remove('active'));
+  btn.classList.add('active');
   currentPage=1;pageCursorStack=[null];loadProductPage();
 }
+
 function changePageSize(){currentPageSize=Number(document.getElementById('page-size').value)||50;currentPage=1;pageCursorStack=[null];loadProductPage()}
 function goNextPage(){if(!pageHasNext||!currentLastCursor)return;pageCursorStack.push(currentLastCursor);currentPage++;loadProductPage();window.scrollTo({top:0,behavior:'smooth'})}
 function goPrevPage(){if(currentPage<=1)return;pageCursorStack.pop();currentPage--;loadProductPage();window.scrollTo({top:0,behavior:'smooth'})}
@@ -641,27 +777,51 @@ function goPrevPage(){if(currentPage<=1)return;pageCursorStack.pop();currentPage
 async function runExactProductSearch(){
   const q=String(document.getElementById('code-search').value||'').trim();
   if(!q||!currentProduct)return showToast('اكتب قيمة البحث أولًا');
-  const note=document.getElementById('product-search-note'); note.classList.add('hidden');
+  const note=document.getElementById('product-search-note');
+  note.classList.add('hidden');
+  document.getElementById('product-loading').classList.remove('hidden');
   try{
-    const queries=[
-      db.collection('products').where('code','==',q).limit(10).get(),
-      db.collection('products').where('customer_phone','==',q).limit(20).get()
-    ];
-    const results=await Promise.allSettled(queries);
+    const codeQuery=await db.collection('products')
+      .where('product_name','==',currentProduct)
+      .where('code','==',q)
+      .limit(50)
+      .get();
     const found=new Map();
-    results.forEach(r=>{if(r.status==='fulfilled')r.value.docs.forEach(d=>{const item={id:d.id,...d.data()};if(item.deleted!==true&&item.product_name===currentProduct)found.set(d.id,item)})});
+    codeQuery.docs.forEach(d=>{
+      const item={id:d.id,...d.data()};
+      if(item.deleted!==true)found.set(d.id,item);
+    });
+    if(found.size===0){
+      const allCodes=await ensureAllCodesLoaded();
+      const normalizedQ=q.toLowerCase().trim();
+      allCodes.forEach(item=>{
+        if(item.deleted===true)return;
+        if(item.product_name!==currentProduct)return;
+        const phone=String(item.customer_phone||'').toLowerCase();
+        const name=String(item.customer_name||'').toLowerCase();
+        if(phone.includes(normalizedQ)||name.includes(normalizedQ))found.set(item.id,item);
+      });
+    }
     if(!found.size){
-      note.textContent='لم يتم العثور على تطابق كامل. البحث النصي يعمل داخل الصفحة الحالية؛ استخدم الكود كاملًا أو رقم الجوال كاملًا للبحث الشامل.';
-      note.classList.remove('hidden');return;
+      note.textContent='لم يتم العثور على تطابق كامل في هذا المنتج.';
+      note.classList.remove('hidden');
+      return;
     }
     const list=document.getElementById('product-code-list');list.innerHTML='';
-    [...found.values()].forEach(item=>list.appendChild(createCodeRow(item)));
+    [...found.values()].slice(0,50).forEach(item=>list.appendChild(createCodeRow(item)));
     document.getElementById('product-page-visible').textContent=formatNumber(found.size);
     document.getElementById('page-label').textContent='نتيجة البحث';
-    document.getElementById('prev-page').disabled=true;document.getElementById('next-page').disabled=true;
-  }catch(err){console.error(err);showToast('تعذر تنفيذ البحث الشامل')}
+    document.getElementById('prev-page').disabled=true;
+    document.getElementById('next-page').disabled=true;
+  }catch(e){
+    console.error(e);
+    showToast('تعذر تنفيذ البحث الشامل');
+  }finally{
+    document.getElementById('product-loading').classList.add('hidden');
+  }
 }
 
+// ============ نافذة التفاصيل ============
 function openDetailSheet(item){
   const box=document.getElementById('detail-content');box.innerHTML='';
   const title=document.createElement('div');title.className='detail-code';title.textContent=item.code||'—';
@@ -678,181 +838,433 @@ function openDetailSheet(item){
     ['المدة',item.duration||'سنة'],
     ['التفعيل',formatActivatedAt(item.activated_at)||'—']
   ];
-  details.forEach(([l,v])=>{const d=document.createElement('div');d.className='detail-box';const a=document.createElement('div');a.className='label';a.textContent=l;const b=document.createElement('div');b.className='value';b.textContent=v;d.append(a,b);grid.appendChild(d)});
+  details.forEach(([l,v])=>{
+    const d=document.createElement('div');d.className='detail-box';
+    const a=document.createElement('div');a.className='label';a.textContent=l;
+    const b=document.createElement('div');b.className='value';b.textContent=v;
+    d.append(a,b);grid.appendChild(d);
+  });
   box.appendChild(grid);
   const actions=document.createElement('div');actions.className='detail-actions';
   const copy=document.createElement('button');copy.className='btn';copy.textContent='نسخ الكود';copy.onclick=()=>copyCode(item.code);
-  const edit=document.createElement('button');edit.className='btn btn-secondary';edit.textContent='تعديل / بيع';edit.onclick=()=>{closeDetailSheet();openEditModal(item.id)};
-  const del=document.createElement('button');del.className='btn btn-danger';del.textContent='حذف';del.onclick=()=>{closeDetailSheet();moveToTrash(item.id)};
+  const edit=document.createElement('button');edit.className='btn btn-secondary';edit.textContent='تعديل / بيع';
+  edit.onclick=()=>{closeDetailSheet();openEditModal(item.id)};
+  const del=document.createElement('button');del.className='btn btn-danger';del.textContent='حذف';
+  del.onclick=()=>{closeDetailSheet();moveToTrash(item.id)};
   actions.append(copy,edit,del);box.appendChild(actions);
   if(item.sold&&item.customer_phone){
-    const wa=document.createElement('button');wa.className='btn btn-success';wa.style.width='100%';wa.style.marginTop='8px';wa.textContent='إرسال الكود عبر واتساب';wa.onclick=()=>sendWhatsappMessage(item.customer_phone,item.product_name,item.code);box.appendChild(wa);
+    const wa=document.createElement('button');wa.className='btn btn-success';
+    wa.style.cssText='width:100%;margin-top:8px';wa.textContent='إرسال الكود عبر واتساب';
+    wa.onclick=()=>sendWhatsappMessage(item.customer_phone,item.product_name,item.code);
+    box.appendChild(wa);
   }
   document.getElementById('detailSheet').classList.add('active');
 }
+
 function closeDetailSheet(){document.getElementById('detailSheet').classList.remove('active')}
 
+// ============ إضافة أكواد ============
 function onAddProductChange(){
   const p=document.getElementById('add-product').value;
   if(p&&productsMap[p]!==undefined)document.getElementById('add-cost').value=productsMap[p];
   document.getElementById('add-duration-group').style.display=p==='أكواد GPS'?'block':'none';
 }
+
 function onEditProductChange(){
   const p=document.getElementById('edit-product-type').value;
   document.getElementById('edit-duration-group').style.display=p==='أكواد GPS'?'block':'none';
 }
+
+function openAddModal(product){
+  const select=document.getElementById('add-product');
+  if(product){
+    select.value=product;
+  }else if(!select.value||!Object.keys(productsMap).includes(select.value)){
+    select.value=Object.keys(productsMap)[0]||'';
+  }
+  onAddProductChange();
+  document.getElementById('addModal').classList.add('active');
+}
+
 async function saveBatchCodes(){
   const product=document.getElementById('add-product').value;
-  const costRaw=document.getElementById('add-cost').value;const cost=costRaw===''?0:Number(costRaw);
+  const costRaw=document.getElementById('add-cost').value;
+  const cost=costRaw===''?0:Number(costRaw);
   const duration=product==='أكواد GPS'?document.getElementById('add-duration').value:'سنة';
   const lines=document.getElementById('add-codes-text').value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+  if(!product)return showToast('اختر المنتج أولًا');
   if(!lines.length)return showToast('أدخل كودًا واحدًا على الأقل');
   if(!Number.isFinite(cost)||cost<0)return showToast('التكلفة غير صحيحة');
-  const existing=new Set(allCodesForStats.map(x=>normalizeCodeForCompare(x.code)));
-  const seen=new Set(),unique=[];
-  for(const line of lines){const k=normalizeCodeForCompare(line);if(!seen.has(k)){seen.add(k);if(!existing.has(k))unique.push(line)}}
-  if(!unique.length)return showToast('كل الأكواد مكررة أو موجودة');
   try{
+    const all=await ensureAllCodesLoaded();
+    const existing=new Set(all.filter(x=>x.deleted!==true).map(x=>normalizeCodeForCompare(x.code)));
+    const seen=new Set(),unique=[];
+    for(const line of lines){
+      const k=normalizeCodeForCompare(line);
+      if(!seen.has(k)){seen.add(k);if(!existing.has(k))unique.push(line)}
+    }
+    if(!unique.length)return showToast('كل الأكواد مكررة أو موجودة');
+    const totalAdded=unique.length,duplicateCount=lines.length-totalAdded;
     for(let i=0;i<unique.length;i+=400){
       const batch=db.batch();
       unique.slice(i,i+400).forEach(code=>{
         const ref=db.collection('products').doc();
-        batch.set(ref,{product_name:product,code,cost,duration,sold:false,paid:true,price:0,activated_at:'',deleted:false,createdAt:firebase.firestore.FieldValue.serverTimestamp()});
+        batch.set(ref,{
+          product_name:product,code,cost,duration,sold:false,paid:true,price:0,
+          activated_at:'',deleted:false,createdAt:firebase.firestore.FieldValue.serverTimestamp()
+        });
       });
       await batch.commit();
     }
-    document.getElementById('add-codes-text').value='';closeModal('addModal');showToast(`تمت إضافة ${unique.length} كود`);
+    invalidateAllCodesCache();productStatsCache={};
+    document.getElementById('add-codes-text').value='';closeModal('addModal');
+    let message=`تمت إضافة ${totalAdded} كود`;
+    if(duplicateCount>0)message+=` (تجاهل ${duplicateCount} مكرر)`;
+    showToast(message);
     await refreshStats();
     if(currentProduct===product)loadProductPage();
-  }catch(err){console.error(err);showToast('تعذر حفظ الأكواد')}
+  }catch(e){console.error(e);showToast('تعذر حفظ الأكواد')}
 }
-async function saveEditCode(){
-  const id=document.getElementById('edit-id').value;const product=document.getElementById('edit-product-type').value;const code=document.getElementById('edit-code-val').value.trim();
-  const cost=Number(document.getElementById('edit-cost').value);const sold=document.getElementById('edit-status').value==='true';const oldSold=document.getElementById('edit-existing-sold').value==='true';
-  const current=allCodesForStats.find(x=>x.id===id)||currentPageItems.find(x=>x.id===id);
-  if(!current)return showToast('الكود غير موجود');
-  if(!code||!Number.isFinite(cost)||cost<0)return showToast('تحقق من الكود والتكلفة');
-  const dup=allCodesForStats.find(x=>x.id!==id&&x.deleted!==true&&normalizeCodeForCompare(x.code)===normalizeCodeForCompare(code));
-  if(dup)return showToast('هذا الكود موجود مسبقًا');
-  let name='',phone='',price=0,paid=true,duration=product==='متجر تطبيقات بلس'?'سنة':document.getElementById('edit-duration').value,activatedAt=current.activated_at||'';
-  if(sold){
-    name=document.getElementById('edit-customer-name').value.trim();phone=document.getElementById('edit-customer-phone').value.trim();price=Number(document.getElementById('edit-price').value||0);paid=document.getElementById('edit-paid').value==='true';
-    if(!Number.isFinite(price)||price<0)return showToast('سعر البيع غير صحيح');if(!name&&!phone)return showToast('أدخل اسم العميل أو الجوال');
-    if(!oldSold)activatedAt=firebase.firestore.FieldValue.serverTimestamp();
-  }else{activatedAt=''}
-  try{
-    await db.collection('products').doc(id).update({product_name:product,code,cost,sold,paid,customer_name:name,customer_phone:phone,price,duration,activated_at:activatedAt});
-    closeModal('editModal');closeDetailSheet();showToast(sold?'تم حفظ عملية البيع':'تم إرجاع الكود للمخزون');await refreshStats();if(currentProduct)loadProductPage();
-  }catch(err){console.error(err);showToast('تعذر حفظ التعديلات')}
-}
-function openAddModal(product){
-  if(product){document.getElementById('add-product').value=product;onAddProductChange()}else onAddProductChange();
-  document.getElementById('addModal').classList.add('active');
-}
-function openEditModal(id){
-  const item=allCodesForStats.find(x=>x.id===id)||currentPageItems.find(x=>x.id===id);if(!item)return;
-  document.getElementById('edit-id').value=item.id;document.getElementById('edit-existing-sold').value=item.sold?'true':'false';
+
+// ============ تعديل الأكواد ============
+async function openEditModal(id){
+  let item=currentPageItems.find(x=>x.id===id);
+  if(!item){
+    try{const all=await ensureAllCodesLoaded();item=all.find(x=>x.id===id)}catch(e){console.error(e)}
+  }
+  if(!item){showToast('الكود غير موجود');return}
+  document.getElementById('edit-id').value=item.id;
+  document.getElementById('edit-existing-sold').value=item.sold?'true':'false';
   document.getElementById('edit-product-type').value=item.product_name||Object.keys(productsMap)[0];
-  document.getElementById('edit-code-val').value=item.code||'';document.getElementById('edit-cost').value=item.cost??productsMap[item.product_name]??0;
-  document.getElementById('edit-status').value=item.sold?'true':'false';document.getElementById('edit-paid').value=item.paid!==false?'true':'false';
-  document.getElementById('edit-duration').value=item.duration||'شهري';document.getElementById('edit-customer-name').value=item.customer_name||'';document.getElementById('edit-customer-phone').value=item.customer_phone||'';document.getElementById('edit-price').value=item.price||'';
-  toggleCustomerFields();onEditProductChange();document.getElementById('editModal').classList.add('active');
+  document.getElementById('edit-code-val').value=item.code||'';
+  document.getElementById('edit-cost').value=item.cost??productsMap[item.product_name]??0;
+  document.getElementById('edit-status').value=item.sold?'true':'false';
+  document.getElementById('edit-paid').value=item.paid!==false?'true':'false';
+  document.getElementById('edit-duration').value=item.duration||'شهري';
+  document.getElementById('edit-customer-name').value=item.customer_name||'';
+  document.getElementById('edit-customer-phone').value=item.customer_phone||'';
+  document.getElementById('edit-price').value=item.price||'';
+  toggleCustomerFields();onEditProductChange();
+  document.getElementById('editModal').classList.add('active');
 }
-function toggleCustomerFields(){document.getElementById('customer-fields').style.display=document.getElementById('edit-status').value==='true'?'block':'none'}
+
+function toggleCustomerFields(){
+  document.getElementById('customer-fields').style.display=document.getElementById('edit-status').value==='true'?'block':'none';
+}
+
 function closeModal(id){document.getElementById(id).classList.remove('active')}
 
-async function moveToTrash(id){
-  if(!confirm('هل أنت متأكد من نقل هذا الكود إلى سلة المهملات؟'))return;
-  try{await db.collection('products').doc(id).update({deleted:true});showToast('تم نقل الكود للسلة');await refreshStats();if(currentProduct)loadProductPage()}catch(e){console.error(e);showToast('تعذر نقل الكود')}
-}
-function openTrashModal(){
-  const list=document.getElementById('trash-list');list.innerHTML='';
-  const deleted=allCodesForStats.filter(x=>x.deleted===true);
-  if(!deleted.length){list.innerHTML='<div class="empty-state">سلة المهملات فارغة</div>'}
-  else deleted.forEach(item=>{
-    const row=document.createElement('div');row.className='trash-item';
-    const left=document.createElement('div');const c=document.createElement('div');c.style.fontFamily='ui-monospace';c.style.fontWeight='900';c.textContent=item.code||'—';const p=document.createElement('div');p.style.cssText='font-size:9px;color:var(--muted);margin-top:3px';p.textContent=item.product_name||'';left.append(c,p);
-    const right=document.createElement('div');right.style.cssText='display:flex;gap:6px';const r=document.createElement('button');r.className='btn btn-success';r.textContent='استرجاع';r.onclick=()=>restoreCode(item.id);const d=document.createElement('button');d.className='btn btn-danger';d.textContent='حذف نهائي';d.onclick=()=>permanentDelete(item.id);right.append(r,d);row.append(left,right);list.appendChild(row);
-  });
-  document.getElementById('trashModal').classList.add('active');
-}
-async function restoreCode(id){
-  const item=allCodesForStats.find(x=>x.id===id);if(!item)return;
-  const dup=allCodesForStats.find(x=>x.id!==id&&x.deleted!==true&&normalizeCodeForCompare(x.code)===normalizeCodeForCompare(item.code));
-  if(dup)return showToast('لا يمكن الاسترجاع: الكود موجود بالفعل');
-  try{await db.collection('products').doc(id).update({deleted:false});showToast('تم الاسترجاع');closeModal('trashModal');await refreshStats()}catch(e){console.error(e);showToast('تعذر الاسترجاع')}
-}
-async function permanentDelete(id){
-  if(!confirm('تحذير: سيتم حذف الكود نهائيًا ولن يمكنك استرجاعه. هل أنت متأكد؟'))return;
-  try{await db.collection('products').doc(id).delete();showToast('تم الحذف نهائيًا');openTrashModal();await refreshStats()}catch(e){console.error(e);showToast('تعذر الحذف')}
+async function saveEditCode(){
+  const id=document.getElementById('edit-id').value;
+  const product=document.getElementById('edit-product-type').value;
+  const code=document.getElementById('edit-code-val').value.trim();
+  const cost=Number(document.getElementById('edit-cost').value);
+  const sold=document.getElementById('edit-status').value==='true';
+  const oldSold=document.getElementById('edit-existing-sold').value==='true';
+  const current=currentPageItems.find(x=>x.id===id)||(await ensureAllCodesLoaded()).find(x=>x.id===id);
+  if(!current)return showToast('الكود غير موجود');
+  if(!code||!Number.isFinite(cost)||cost<0)return showToast('تحقق من الكود والتكلفة');
+  const all=await ensureAllCodesLoaded();
+  if(all.find(x=>x.id!==id&&x.deleted!==true&&normalizeCodeForCompare(x.code)===normalizeCodeForCompare(code)))return showToast('هذا الكود موجود مسبقًا');
+  let name='',phone='',price=0,paid=true,duration=product==='متجر تطبيقات بلس'?'سنة':document.getElementById('edit-duration').value,activatedAt=current.activated_at||'';
+  if(sold){
+    name=document.getElementById('edit-customer-name').value.trim();
+    phone=document.getElementById('edit-customer-phone').value.trim();
+    price=Number(document.getElementById('edit-price').value||0);
+    paid=document.getElementById('edit-paid').value==='true';
+    if(!Number.isFinite(price)||price<0)return showToast('سعر البيع غير صحيح');
+    if(!name&&!phone)return showToast('أدخل اسم العميل أو الجوال');
+    if(!oldSold)activatedAt=firebase.firestore.Timestamp.now();
+  }else activatedAt='';
+  const update={product_name:product,code,cost,sold,paid,customer_name:name,customer_phone:phone,price,duration,activated_at:activatedAt};
+  if(sold){
+    const d=getActivatedDate(activatedAt);
+    if(d){
+      const end=new Date(d.getTime());
+      if(duration.includes('شهري'))end.setMonth(end.getMonth()+1);
+      else end.setFullYear(end.getFullYear()+1);
+      update.expiresAt=firebase.firestore.Timestamp.fromDate(end);
+    }
+  }else update.expiresAt=firebase.firestore.FieldValue.delete();
+  try{
+    await db.collection('products').doc(id).update(update);
+    invalidateAllCodesCache();productStatsCache={};
+    closeModal('editModal');closeDetailSheet();
+    showToast(sold?'تم حفظ عملية البيع':'تم إرجاع الكود للمخزون');
+    await refreshStats();
+    if(currentProduct)loadProductPage();
+  }catch(e){console.error(e);showToast('تعذر حفظ التعديلات')}
 }
 
+// ============ الحذف والاسترجاع ============
+async function moveToTrash(id){
+  if(!confirm('هل أنت متأكد من نقل هذا الكود إلى سلة المهملات؟'))return;
+  try{
+    let item=currentPageItems.find(x=>x.id===id);
+    if(!item){const all=await ensureAllCodesLoaded();item=all.find(x=>x.id===id)}
+    if(!item)return showToast('الكود غير موجود');
+    await db.collection('products').doc(id).update({deleted:true,deleted_at:firebase.firestore.Timestamp.now()});
+    invalidateAllCodesCache();productStatsCache={};
+    showToast('تم نقل الكود للسلة');
+    await refreshStats();
+    if(currentProduct)loadProductPage();
+  }catch(e){console.error(e);showToast('تعذر نقل الكود')}
+}
+
+async function restoreCode(id){
+  try{
+    const all=await ensureAllCodesLoaded();
+    const item=all.find(x=>x.id===id);
+    if(!item)return showToast('الكود غير موجود');
+    const duplicate=all.find(x=>x.id!==id&&x.deleted!==true&&normalizeCodeForCompare(x.code)===normalizeCodeForCompare(item.code));
+    if(duplicate)return showToast('لا يمكن الاسترجاع: الكود موجود بالفعل');
+    await db.collection('products').doc(id).update({deleted:false,deleted_at:firebase.firestore.FieldValue.delete()});
+    invalidateAllCodesCache();productStatsCache={};
+    showToast('تم الاسترجاع');closeModal('trashModal');
+    await refreshStats();
+  }catch(e){console.error(e);showToast('تعذر الاسترجاع')}
+}
+
+async function permanentDelete(id){
+  if(!confirm('تحذير: سيتم حذف الكود نهائيًا ولن يمكنك استرجاعه. هل أنت متأكد؟'))return;
+  try{
+    await db.collection('products').doc(id).delete();
+    invalidateAllCodesCache();productStatsCache={};
+    showToast('تم الحذف نهائيًا');
+    await openTrashModal();await refreshStats();
+  }catch(e){console.error(e);showToast('تعذر الحذف')}
+}
+
+async function openTrashModal(){
+  const list=document.getElementById('trash-list');
+  list.innerHTML='<div class="loading"><span class="spinner"></span>جارٍ التحميل...</div>';
+  document.getElementById('trashModal').classList.add('active');
+  try{
+    const snap=await db.collection('products').where('deleted','==',true).limit(100).get();
+    list.innerHTML='';
+    if(!snap.docs.length){
+      list.innerHTML='<div class="empty-state">سلة المهملات فارغة</div>';
+      return;
+    }
+    snap.docs.forEach(d=>{
+      const item={id:d.id,...d.data()};
+      const row=document.createElement('div');row.className='trash-item';
+      const info=document.createElement('div');info.style.cssText='min-width:0;flex:1';
+      const code=document.createElement('div');code.style.cssText='font-weight:bold;font-family:monospace';code.textContent=item.code||'—';
+      const meta=document.createElement('div');meta.style.cssText='font-size:10px;color:var(--muted);margin-top:2px';
+      meta.textContent=`${item.product_name||''} • ${formatDate(item.deleted_at)}`;
+      info.append(code,meta);
+      const actions=document.createElement('div');actions.style.cssText='display:flex;gap:5px;flex:none';
+      const restoreBtn=document.createElement('button');restoreBtn.className='btn btn-secondary';
+      restoreBtn.style.cssText='min-height:32px;font-size:10px;padding:0 10px';restoreBtn.textContent='استرجاع';
+      restoreBtn.onclick=()=>restoreCode(item.id);
+      const deleteBtn=document.createElement('button');deleteBtn.className='btn btn-danger';
+      deleteBtn.style.cssText='min-height:32px;font-size:10px;padding:0 10px';deleteBtn.textContent='حذف نهائي';
+      deleteBtn.onclick=()=>permanentDelete(item.id);
+      actions.append(restoreBtn,deleteBtn);row.append(info,actions);list.appendChild(row);
+    });
+  }catch(e){console.error(e);list.innerHTML='<div class="empty-state">تعذر تحميل سلة المهملات</div>'}
+}
+
+// ============ إدارة المنتجات ============
 function openManageProductsModal(){
   const list=document.getElementById('products-list-manage');list.innerHTML='';
   Object.keys(productsMap).forEach(p=>{
     const row=document.createElement('div');row.className='manage-prod-item';
-    const left=document.createElement('div');const name=document.createElement('strong');name.textContent=p;const cost=document.createElement('div');cost.style.cssText='font-size:9px;color:var(--muted);margin-top:3px';cost.textContent=`التكلفة: ${formatNumber(productsMap[p])} ر.س`;left.append(name,cost);
-    const right=document.createElement('div');right.style.cssText='display:flex;gap:5px';const e=document.createElement('button');e.className='btn btn-secondary';e.textContent='تعديل';e.onclick=()=>editProductCost(p);const d=document.createElement('button');d.className='btn btn-danger';d.textContent='حذف';d.onclick=()=>removeProductCategory(p);right.append(e,d);row.append(left,right);list.appendChild(row);
+    const left=document.createElement('div');
+    const name=document.createElement('strong');name.textContent=p;
+    const cost=document.createElement('div');cost.style.cssText='font-size:9px;color:var(--muted);margin-top:3px';
+    cost.textContent=`التكلفة: ${formatNumber(productsMap[p])} ر.س`;
+    left.append(name,cost);
+    const right=document.createElement('div');right.style.cssText='display:flex;gap:5px';
+    const e=document.createElement('button');e.className='btn btn-secondary';e.textContent='تعديل';
+    e.onclick=()=>editProductCost(p);
+    const d=document.createElement('button');d.className='btn btn-danger';d.textContent='حذف';
+    d.onclick=()=>removeProductCategory(p);
+    right.append(e,d);row.append(left,right);list.appendChild(row);
   });
   document.getElementById('manageProductsModal').classList.add('active');
 }
+
 async function editProductCost(name){
-  const v=prompt(`أدخل التكلفة الجديدة لـ ${name}:`,productsMap[name]);if(v===null)return;const cost=Number(v);if(!Number.isFinite(cost)||cost<0)return showToast('التكلفة غير صحيحة');
-  try{productsMap[name]=cost;await db.collection('settings').doc('categories_v2').set({map:productsMap});openManageProductsModal()}catch(e){console.error(e);showToast('تعذر تحديث التكلفة')}
+  const v=prompt(`أدخل التكلفة الجديدة لـ ${name}:`,productsMap[name]);
+  if(v===null)return;
+  const cost=Number(v);
+  if(!Number.isFinite(cost)||cost<0)return showToast('التكلفة غير صحيحة');
+  try{
+    productsMap[name]=cost;
+    await db.collection('settings').doc('categories_v2').set({map:productsMap});
+    openManageProductsModal();
+  }catch(e){console.error(e);showToast('تعذر تحديث التكلفة')}
 }
+
 async function addNewProduct(){
-  const name=document.getElementById('new-product-name').value.trim();const cost=Number(document.getElementById('new-product-cost').value||0);
-  if(!name)return showToast('اكتب اسم المنتج');if(!Number.isFinite(cost)||cost<0)return showToast('التكلفة غير صحيحة');if(productsMap[name]!==undefined)return showToast('المنتج موجود مسبقًا');
-  try{productsMap[name]=cost;await db.collection('settings').doc('categories_v2').set({map:productsMap});document.getElementById('new-product-name').value='';document.getElementById('new-product-cost').value='';openManageProductsModal();renderProductList()}catch(e){console.error(e);showToast('تعذر إضافة المنتج')}
+  const name=document.getElementById('new-product-name').value.trim();
+  const cost=Number(document.getElementById('new-product-cost').value||0);
+  if(!name)return showToast('اكتب اسم المنتج');
+  if(!Number.isFinite(cost)||cost<0)return showToast('التكلفة غير صحيحة');
+  if(productsMap[name]!==undefined)return showToast('المنتج موجود مسبقًا');
+  try{
+    productsMap[name]=cost;
+    await db.collection('settings').doc('categories_v2').set({map:productsMap});
+    document.getElementById('new-product-name').value='';
+    document.getElementById('new-product-cost').value='';
+    openManageProductsModal();renderProductList();
+  }catch(e){console.error(e);showToast('تعذر إضافة المنتج')}
 }
+
 async function removeProductCategory(name){
-  const hasCodes=allCodesForStats.some(x=>x.product_name===name);
+  const all=await ensureAllCodesLoaded();
+  const hasCodes=all.some(x=>x.product_name===name);
   if(hasCodes)return showToast('لا يمكن حذف المنتج لأنه مرتبط بأكواد');
   if(!confirm(`هل أنت متأكد من حذف ${name}؟`))return;
   const map={...productsMap};delete map[name];
-  try{await db.collection('settings').doc('categories_v2').set({map});showToast('تم حذف المنتج')}catch(e){console.error(e);showToast('تعذر حذف المنتج')}
+  try{
+    await db.collection('settings').doc('categories_v2').set({map});
+    showToast('تم حذف المنتج');
+  }catch(e){console.error(e);showToast('تعذر حذف المنتج')}
 }
 
-function formatWhatsappUrl(phone){let c=String(phone||'').replace(/\D/g,'');if(c.startsWith('05'))c='966'+c.slice(1);else if(c.startsWith('5'))c='966'+c;return c?`https://wa.me/${c}`:''}
+// ============ واتساب ============
+function formatWhatsappUrl(phone){
+  let c=String(phone||'').replace(/\D/g,'');
+  if(c.startsWith('05'))c='966'+c.slice(1);
+  else if(c.startsWith('5'))c='966'+c;
+  return c?`https://wa.me/${c}`:'';
+}
+
 function sendWhatsappMessage(phone,product,code){
-  const url=formatWhatsappUrl(phone);if(!url)return showToast('رقم الجوال غير صحيح');
+  const url=formatWhatsappUrl(phone);
+  if(!url)return showToast('رقم الجوال غير صحيح');
   let text=`🌟 أهلاً بك عزيزي!\n\nشكراً لتعاملك معنا 💙\n\n🔑 كود التفعيل: *${code}*`;
   if(product==='متجر تطبيقات بلس')text=`🌟 أهلاً بك عزيزي!\n\nشكراً لتعاملك معنا 💙\n\n📱 اشتراك متجر تطبيقات بلس سنة\n🔑 كود الاشتراك: *${code}*\n🌐 رابط المتجر: plsko.com`;
   else if(product==='أكواد GPS')text=`🌟 أهلاً بك عزيزي!\n\n🔑 كود تفعيل تغيير الموقع (GPS): *${code}*\n\nنتمنى لك تجربة ممتعة! ✨`;
   window.open(`${url}?text=${encodeURIComponent(text)}`,'_blank');
 }
 
+// ============ تصدير ونسخ احتياطي ============
 function csvEscape(value){let t=String(value??'');if(/^[=+\-@]/.test(t))t="'"+t;return `"${t.replace(/"/g,'""')}"`}
-function exportToCSV(){
+
+async function exportToCSV(){
+  const all=await ensureAllCodesLoaded();
   const rows=[['المنتج','الكود','المدة','تاريخ التفعيل','التكلفة','سعر البيع','الربح','الحالة','حالة السداد','العميل','الجوال']];
-  allCodesForStats.forEach(item=>{if(item.deleted)return;const price=Number(item.price)||0,cost=item.cost!=null?Number(item.cost)||0:Number(productsMap[item.product_name])||0;rows.push([item.product_name||'',item.code||'',item.duration||'سنة',formatActivatedAt(item.activated_at),cost,price,item.sold?price-cost:0,item.sold?'مباع':'متوفر',item.paid!==false?'تم السداد':'لم يتم السداد',item.customer_name||'',item.customer_phone||''])});
-  const csv='\uFEFF'+rows.map(r=>r.map(csvEscape).join(',')).join('\r\n');const blob=new Blob([csv],{type:'text/csv;charset=utf-8;'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`report_codes_${new Date().toISOString().slice(0,10)}.csv`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);showToast('تم تصدير التقرير');
+  all.forEach(item=>{
+    if(item.deleted)return;
+    const price=Number(item.price)||0,cost=item.cost!=null?Number(item.cost)||0:Number(productsMap[item.product_name])||0;
+    rows.push([
+      item.product_name||'',item.code||'',item.duration||'سنة',formatActivatedAt(item.activated_at),
+      cost,price,item.sold?price-cost:0,item.sold?'مباع':'متوفر',
+      item.paid!==false?'تم السداد':'لم يتم السداد',item.customer_name||'',item.customer_phone||''
+    ]);
+  });
+  const csv='\uFEFF'+rows.map(r=>r.map(csvEscape).join(',')).join('\r\n');
+  const blob=new Blob([csv],{type:'text/csv;charset=utf-8;'});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a');a.href=url;
+  a.download=`report_codes_${new Date().toISOString().slice(0,10)}.csv`;
+  document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+  showToast('تم تصدير التقرير');
 }
+
 function timestampToBackupValue(v){return v&&typeof v.toMillis==='function'?{__type:'timestamp',value:v.toMillis()}:v}
 function backupValueToFirestore(v){return v&&v.__type==='timestamp'&&typeof v.value==='number'?firebase.firestore.Timestamp.fromMillis(v.value):v}
-async function downloadJson(filename,data){const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json;charset=utf-8'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=filename;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)}
+
+async function downloadJson(filename,data){
+  const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json;charset=utf-8'});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a');a.href=url;a.download=filename;
+  document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+
 async function backupData(){
   try{
-    const backup={version:2,exportedAt:new Date().toISOString(),productsMap:{...productsMap},products:allCodesForStats.map(item=>({id:item.id,data:Object.fromEntries(Object.entries(item).filter(([k])=>k!=='id').map(([k,v])=>[k,timestampToBackupValue(v)]))}))};
-    await downloadJson(`code-manager-backup_${new Date().toISOString().replace(/[:.]/g,'-')}.json`,backup);showToast('تم إنشاء النسخة الاحتياطية');
+    const all=await ensureAllCodesLoaded();
+    const backup={
+      version:2,exportedAt:new Date().toISOString(),productsMap:{...productsMap},
+      products:all.map(item=>({
+        id:item.id,
+        data:Object.fromEntries(Object.entries(item).filter(([k])=>k!=='id').map(([k,v])=>[k,timestampToBackupValue(v)]))
+      }))
+    };
+    await downloadJson(`code-manager-backup_${new Date().toISOString().replace(/[:.]/g,'-')}.json`,backup);
+    showToast('تم إنشاء النسخة الاحتياطية');
   }catch(e){console.error(e);showToast('تعذر إنشاء النسخة الاحتياطية')}
 }
-async function handleRestoreFile(event){
-  const input=event.target,file=input.files?.[0];if(!file)return;
-  try{
-    const backup=JSON.parse(await file.text());if(!backup||!Array.isArray(backup.products)||!backup.productsMap)throw new Error('invalid backup');
-    if(!confirm('سيتم استبدال بيانات الأكواد والمنتجات بالنسخة الاحتياطية. هل تريد المتابعة؟'))return;
-    const current=await db.collection('products').get();const keep=new Set();const writes=[];
-    for(const entry of backup.products){const ref=entry.id?db.collection('products').doc(String(entry.id)):db.collection('products').doc();keep.add(ref.id);const data={};Object.keys(entry.data||{}).forEach(k=>data[k]=backupValueToFirestore(entry.data[k]));writes.push({ref,data})}
-    for(let i=0;i<writes.length;i+=400){const batch=db.batch();writes.slice(i,i+400).forEach(x=>batch.set(x.ref,x.data));await batch.commit()}
-    const dels=[];current.forEach(d=>{if(!keep.has(d.id))dels.push(d.ref)});
-    for(let i=0;i<dels.length;i+=400){const batch=db.batch();dels.slice(i,i+400).forEach(ref=>batch.delete(ref));await batch.commit()}
-    await db.collection('settings').doc('categories_v2').set({map:backup.productsMap});showToast('تمت استعادة النسخة بنجاح');await refreshStats();if(currentProduct)loadProductPage();
-  }catch(e){console.error(e);showToast('ملف النسخة الاحتياطية غير صالح أو تعذر استعادته')}finally{input.value=''}
-}
-async function copyCode(code){try{await navigator.clipboard.writeText(code);showToast('تم نسخ الكود')}catch(e){console.error(e);showToast('تعذر النسخ من المتصفح')}}
 
-function showToast(message){const t=document.getElementById('toast');t.textContent=message;t.classList.add('show');clearTimeout(showToast._timer);showToast._timer=setTimeout(()=>t.classList.remove('show'),1800)}
+async function handleRestoreFile(event){
+  const input=event.target,file=input.files?.[0];
+  if(!file)return;
+  try{
+    const backup=JSON.parse(await file.text());
+    if(!backup||!Array.isArray(backup.products)||!backup.productsMap)throw new Error('invalid backup');
+    if(!confirm('سيتم استبدال بيانات الأكواد والمنتجات بالنسخة الاحتياطية. هل تريد المتابعة؟'))return;
+    const current=await db.collection('products').get();
+    const keep=new Set(),writes=[];
+    for(const entry of backup.products){
+      const ref=entry.id?db.collection('products').doc(String(entry.id)):db.collection('products').doc();
+      keep.add(ref.id);
+      const data={};
+      Object.keys(entry.data||{}).forEach(k=>data[k]=backupValueToFirestore(entry.data[k]));
+      writes.push({ref,data});
+    }
+    for(let i=0;i<writes.length;i+=400){
+      const batch=db.batch();
+      writes.slice(i,i+400).forEach(x=>batch.set(x.ref,x.data));
+      await batch.commit();
+    }
+    const dels=[];
+    current.forEach(d=>{if(!keep.has(d.id))dels.push(d.ref)});
+    for(let i=0;i<dels.length;i+=400){
+      const batch=db.batch();
+      dels.slice(i,i+400).forEach(ref=>batch.delete(ref));
+      await batch.commit();
+    }
+    await db.collection('settings').doc('categories_v2').set({map:backup.productsMap});
+    invalidateAllCodesCache();productStatsCache={};
+    showToast('تمت استعادة النسخة بنجاح');
+    await refreshStats();
+    if(currentProduct)loadProductPage();
+  }catch(e){console.error(e);showToast('ملف النسخة الاحتياطية غير صالح أو تعذر استعادته')}
+  finally{input.value=''}
+}
+
+// ============ نسخ الكود ============
+async function copyCode(code){
+  try{
+    await navigator.clipboard.writeText(code);
+    showToast('تم نسخ الكود');
+  }catch(e){
+    console.error(e);
+    showToast('تعذر النسخ من المتصفح');
+  }
+}
+
+// ============ Toast ============
+function showToast(message){
+  const t=document.getElementById('toast');
+  t.textContent=message;
+  t.classList.add('show');
+  clearTimeout(showToast._timer);
+  showToast._timer=setTimeout(()=>t.classList.remove('show'),1800);
+}
+
+// ============ إغلاق النوافذ ============
+document.addEventListener('click',function(e){
+  const modals=document.querySelectorAll('.modal');
+  modals.forEach(modal=>{
+    if(e.target===modal)modal.classList.remove('active');
+  });
+});
+
+document.addEventListener('keydown',function(e){
+  if(e.key==='Escape'){
+    document.querySelectorAll('.modal.active,.detail-sheet.active,.more-sheet.active').forEach(el=>{
+      el.classList.remove('active');
+    });
+  }
+});
 </script>
 </body>
 </html>
