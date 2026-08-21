@@ -1,1122 +1,673 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>إدارة أكواد التفعيل Pro - المتقدمة</title>
-    
-    <!-- Firebase SDKs -->
-    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
-
-    <style>
-        :root {
-            --bg-color: #0f172a;
-            --card-bg: #1e293b;
-            --accent-color: #6366f1;
-            --text-main: #f8fafc;
-            --text-muted: #94a3b8;
-            --border-color: #334155;
-            --available-bg: #064e3b;
-            --available-text: #34d399;
-            --sold-bg: #881337;
-            --sold-text: #f43f5e;
-            --paid-bg: #1e3a8a;
-            --paid-text: #60a5fa;
-            --unpaid-bg: #713f12;
-            --unpaid-text: #facc15;
-            --duration-bg: #312e81;
-            --duration-text: #a5b4fc;
-            --danger-bg: #7f1d1d;
-            --success-bg: #15803d;
-        }
-        * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; -webkit-tap-highlight-color: transparent; }
-        body { background-color: var(--bg-color); color: var(--text-main); padding: 16px; padding-bottom: 40px; max-width: 650px; margin: 0 auto; }
-        
-        #login-screen {
-            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
-            background-color: var(--bg-color); z-index: 2000;
-            display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 20px;
-        }
-        .login-card { background: var(--card-bg); border: 1px solid var(--border-color); padding: 24px; border-radius: 16px; width: 100%; max-width: 350px; text-align: center; }
-
-        header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; flex-wrap: wrap; gap: 10px; }
-        h1 { font-size: 18px; }
-        
-        .stats-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
-        .stat-card { background-color: var(--card-bg); padding: 10px; border-radius: 12px; text-align: center; border: 1px solid var(--border-color); }
-        .stat-value { font-size: 15px; font-weight: bold; margin-top: 2px; }
-
-        .finance-card { 
-            background: linear-gradient(135deg, #1e1b4b, #312e81); 
-            border: 1px solid #4338ca; 
-            padding: 12px; 
-            border-radius: 12px; 
-            margin-bottom: 16px; 
-            display: grid; 
-            grid-template-columns: repeat(3, 1fr); 
-            gap: 8px; 
-            text-align: center; 
-        }
-        
-        .filter-tabs { display: flex; gap: 8px; margin-bottom: 16px; overflow-x: auto; padding-bottom: 4px; }
-        .tab-btn { background-color: var(--card-bg); color: var(--text-muted); border: 1px solid var(--border-color); padding: 8px 14px; border-radius: 20px; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
-        .tab-btn.active { background-color: var(--accent-color); color: white; border-color: var(--accent-color); }
-
-        .search-box { margin-bottom: 16px; }
-        .search-input { width: 100%; padding: 12px 14px; background-color: var(--card-bg); border: 1px solid var(--border-color); border-radius: 12px; color: var(--text-main); outline: none; }
-        
-        .product-section { background-color: var(--card-bg); border-radius: 16px; padding: 16px; margin-bottom: 20px; border: 1px solid var(--border-color); }
-        .product-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--border-color); }
-        .btn { background-color: var(--accent-color); color: white; border: none; padding: 8px 14px; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; }
-        .btn-sm { padding: 6px 10px; font-size: 12px; }
-        .btn-secondary { background-color: #334155; }
-        .btn-success { background-color: var(--success-bg); }
-        .btn-danger { background-color: var(--danger-bg); color: #fca5a5; }
-        
-        .code-list { display: flex; flex-direction: column; gap: 10px; max-height: 420px; overflow-y: auto; }
-        .code-card { background-color: rgba(15, 23, 42, 0.6); border: 1px solid var(--border-color); border-radius: 12px; padding: 12px; }
-        .code-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
-        .code-info { display: flex; flex-direction: column; gap: 4px; }
-        .code-val { font-family: monospace; font-size: 15px; font-weight: bold; }
-        .customer-inline { font-size: 12px; color: #38bdf8; display: flex; gap: 10px; flex-wrap: wrap; margin-top: 2px; }
-        .cost-tag { font-size: 11px; color: #94a3b8; }
-        .wa-link { color: #25D366; text-decoration: none; font-weight: bold; display: inline-flex; align-items: center; gap: 2px; }
-        .badges-group { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
-        .badge { padding: 4px 8px; border-radius: 6px; font-size: 11px; font-weight: bold; }
-        .badge-available { background-color: var(--available-bg); color: var(--available-text); }
-        .badge-sold { background-color: var(--sold-bg); color: var(--sold-text); }
-        .badge-paid { background-color: var(--paid-bg); color: var(--paid-text); }
-        .badge-unpaid { background-color: var(--unpaid-bg); color: var(--unpaid-text); }
-        .badge-duration { background-color: var(--duration-bg); color: var(--duration-text); }
-        .code-actions { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
-        
-        /* Modal Fix */
-        .modal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.85); z-index: 1000; align-items: center; justify-content: center; padding: 16px; }
-        .modal.active { display: flex; }
-        .modal-content { 
-            background: var(--card-bg); border-radius: 16px; padding: 20px; width: 100%; max-width: 450px; 
-            border: 1px solid var(--border-color); max-height: 85vh; overflow-y: auto; 
-        }
-        .form-group { margin-bottom: 12px; text-align: right; }
-        .form-group label { display: block; font-size: 12px; color: var(--text-muted); margin-bottom: 4px; }
-        .form-input, textarea, select { width: 100%; padding: 10px; background: var(--bg-color); border: 1px solid var(--border-color); border-radius: 8px; color: var(--text-main); outline: none; }
-        textarea { resize: vertical; min-height: 80px; font-family: monospace; }
-        .modal-actions { display: flex; gap: 10px; margin-top: 16px; }
-        .modal-actions .btn { flex: 1; text-align: center; }
-
-        .manage-prod-item { display: flex; justify-content: space-between; align-items: center; background: var(--bg-color); padding: 10px; border-radius: 8px; margin-bottom: 8px; border: 1px solid var(--border-color); }
-        .trash-item { display: flex; justify-content: space-between; align-items: center; background: var(--bg-color); padding: 10px; border-radius: 8px; margin-bottom: 8px; border: 1px solid var(--border-color); }
-    </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#070b14">
+<title>إدارة أكواد التفعيل V3</title>
+<script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
+<style>
+:root{
+  --bg:#070b14;--surface:#0e1726;--surface-2:#111d2f;--surface-3:#162237;
+  --border:rgba(148,163,184,.14);--border-strong:rgba(148,163,184,.22);
+  --text:#f8fafc;--muted:#94a3b8;--muted-2:#64748b;
+  --primary:#6d4aff;--primary-2:#5a33ee;--primary-soft:rgba(109,74,255,.14);
+  --success:#27d17f;--success-soft:rgba(39,209,127,.12);
+  --danger:#ff4d5d;--danger-soft:rgba(255,77,93,.10);
+  --warning:#f5b942;--warning-soft:rgba(245,185,66,.12);
+  --info:#55a8ff;--info-soft:rgba(85,168,255,.12);
+  --orange:#ff9d66;--orange-soft:rgba(255,157,102,.11);
+  --shadow:0 16px 42px rgba(0,0,0,.28);
+}
+*{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","SF Pro Text",system-ui,sans-serif;-webkit-tap-highlight-color:transparent}
+html{scroll-behavior:smooth;background:var(--bg)}
+body{background:radial-gradient(circle at 80% -10%,rgba(109,74,255,.13),transparent 33%),radial-gradient(circle at 0 15%,rgba(85,168,255,.05),transparent 28%),var(--bg);color:var(--text);min-height:100vh;padding:14px 14px calc(102px + env(safe-area-inset-bottom));max-width:760px;margin:0 auto}
+button,input,select,textarea{font:inherit}button{border:0}button,a{-webkit-touch-callout:none}
+.hidden{display:none!important}
+#login-screen{position:fixed;inset:0;background:var(--bg);z-index:4000;display:flex;align-items:center;justify-content:center;padding:20px}
+.login-card{width:min(100%,390px);background:linear-gradient(180deg,rgba(17,29,47,.98),rgba(11,18,32,.98));border:1px solid var(--border-strong);border-radius:26px;padding:24px;box-shadow:var(--shadow);text-align:center}
+.login-card h2{font-size:22px;margin-bottom:8px}.login-card p{font-size:12px;color:var(--muted);margin-bottom:16px}
+.form-group{margin-bottom:13px;text-align:right}.form-group label{display:block;color:var(--muted);font-size:11px;margin-bottom:5px}
+.form-input,textarea,select{width:100%;padding:11px 12px;background:var(--bg);border:1px solid var(--border);border-radius:12px;color:var(--text);outline:none}
+.form-input:focus,textarea:focus,select:focus{border-color:rgba(109,74,255,.55);box-shadow:0 0 0 4px rgba(109,74,255,.08)}
+textarea{resize:vertical;min-height:90px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.btn{min-height:42px;background:linear-gradient(135deg,var(--primary),var(--primary-2));color:#fff;padding:0 14px;border-radius:12px;font-size:12px;font-weight:800;cursor:pointer}
+.btn-secondary{background:rgba(17,29,47,.86);border:1px solid var(--border-strong);color:var(--text)}
+.btn-success{background:var(--success-soft);border:1px solid rgba(39,209,127,.22);color:var(--success)}
+.btn-danger{background:var(--danger-soft);border:1px solid rgba(255,77,93,.26);color:#ff7a83}
+.icon-btn{width:44px;height:44px;border-radius:14px;background:rgba(17,29,47,.84);border:1px solid var(--border);color:var(--text);display:grid;place-items:center;cursor:pointer}
+.icon-btn.primary{background:linear-gradient(135deg,var(--primary),var(--primary-2));border-color:transparent;box-shadow:0 10px 24px rgba(109,74,255,.22)}
+.app-header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:2px 0 18px}
+.brand{display:flex;align-items:center;gap:11px;min-width:0}.brand-mark{width:48px;height:48px;border-radius:16px;display:grid;place-items:center;background:linear-gradient(135deg,#4f2bdc,#7a5cff);box-shadow:0 10px 26px rgba(109,74,255,.28);flex:none}
+.brand-text h1{font-size:20px;line-height:1.25;letter-spacing:-.3px}.brand-text .subtitle{color:var(--muted);font-size:11px;margin-top:4px;display:flex;align-items:center;gap:6px}
+.live-dot{width:7px;height:7px;border-radius:50%;background:var(--success);box-shadow:0 0 0 4px rgba(39,209,127,.08);display:inline-block}
+.page{display:none}.page.active{display:block}
+.section-title{display:flex;align-items:center;justify-content:space-between;margin:18px 2px 10px}.section-title h2{font-size:15px}.section-title span{font-size:11px;color:var(--muted)}
+.stats-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px}
+.stat-card{background:linear-gradient(180deg,rgba(17,29,47,.96),rgba(11,18,32,.96));border:1px solid var(--border);border-radius:18px;padding:13px 9px 11px;min-height:106px;box-shadow:0 8px 26px rgba(0,0,0,.12)}
+.stat-head{display:flex;align-items:center;justify-content:space-between;gap:5px;color:var(--muted);font-size:10px}.stat-icon{width:29px;height:29px;border-radius:10px;display:grid;place-items:center}
+.stat-value{font-size:23px;font-weight:800;letter-spacing:-.4px;margin-top:13px;direction:rtl}.stat-sub{font-size:9px;color:var(--muted);margin-top:2px}
+.stat-primary .stat-icon{background:var(--primary-soft);color:#a997ff}.stat-danger .stat-icon{background:var(--danger-soft);color:var(--danger)}
+.stat-success .stat-icon{background:var(--success-soft);color:var(--success)}.stat-info .stat-icon{background:var(--info-soft);color:var(--info)}.stat-warning .stat-icon{background:var(--warning-soft);color:var(--warning)}
+.insights{margin:10px 0 14px;background:linear-gradient(180deg,rgba(14,23,38,.94),rgba(10,16,28,.94));border:1px solid var(--border);border-radius:18px;padding:10px;display:grid;gap:8px}
+.insight{display:flex;align-items:flex-start;gap:9px;padding:9px 3px}.insight+.insight{border-top:1px solid var(--border)}
+.insight-icon{width:32px;height:32px;border-radius:11px;display:grid;place-items:center;flex:none}.insight-content{flex:1;min-width:0;text-align:right}
+.insight-title{font-size:12px;font-weight:800}.insight-text{font-size:10px;color:var(--muted);margin-top:3px;line-height:1.6}
+.search-row{display:flex;gap:8px;align-items:center;margin:8px 0 9px}.search-box{position:relative;flex:1}
+.search-input{width:100%;height:48px;padding:0 44px 0 42px;background:rgba(14,23,38,.92);border:1px solid var(--border);border-radius:16px;color:var(--text);outline:none;font-size:13px}
+.search-input:focus{border-color:rgba(109,74,255,.55);box-shadow:0 0 0 4px rgba(109,74,255,.08)}
+.search-icon{position:absolute;right:14px;top:50%;transform:translateY(-50%);color:var(--muted);pointer-events:none}
+.clear-search{position:absolute;left:10px;top:50%;transform:translateY(-50%);width:28px;height:28px;display:none;place-items:center;border-radius:9px;background:rgba(148,163,184,.08);color:var(--muted);cursor:pointer}
+.filters{display:flex;gap:7px;overflow-x:auto;padding:1px 1px 7px;margin-bottom:12px;scrollbar-width:none}.filters::-webkit-scrollbar{display:none}
+.filter-chip{flex:none;min-height:36px;padding:0 12px;border:1px solid var(--border);border-radius:12px;background:rgba(14,23,38,.75);color:var(--muted);font-size:11px;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.filter-chip.active{background:var(--primary-soft);color:#c8bfff;border-color:rgba(109,74,255,.38)}.filter-dot{width:7px;height:7px;border-radius:50%;display:inline-block}
+.products-list{display:flex;flex-direction:column;gap:10px}
+.product-tile{background:linear-gradient(180deg,rgba(14,23,38,.97),rgba(10,16,28,.97));border:1px solid var(--border);border-radius:18px;padding:14px;display:flex;align-items:center;gap:12px;cursor:pointer;box-shadow:0 8px 24px rgba(0,0,0,.11);transition:.18s ease}
+.product-tile:active{transform:scale(.992)}.product-icon{width:42px;height:42px;border-radius:14px;background:var(--primary-soft);color:#a997ff;display:grid;place-items:center;flex:none}
+.product-body{min-width:0;flex:1}.product-name{font-size:14px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.product-meta{font-size:10px;color:var(--muted);margin-top:4px;line-height:1.55}.product-arrow{color:var(--muted);display:grid;place-items:center}
+.product-action-row{display:flex;gap:7px;margin-top:9px}.product-action-row .btn{min-height:36px;font-size:11px;padding:0 11px}
+.back-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 12px}
+.back-btn{display:inline-flex;align-items:center;gap:6px;background:transparent;color:var(--text);font-size:12px;font-weight:800;padding:7px 0;cursor:pointer}
+.product-hero{background:linear-gradient(180deg,rgba(17,29,47,.96),rgba(11,18,32,.96));border:1px solid var(--border);border-radius:20px;padding:15px;margin-bottom:11px}
+.product-hero-top{display:flex;align-items:center;justify-content:space-between;gap:10px}.product-hero-name{font-size:18px;font-weight:900}.product-hero-meta{font-size:10px;color:var(--muted);margin-top:4px}
+.metric-row{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin-top:13px}.metric{padding:10px;border-radius:13px;background:rgba(148,163,184,.05);border:1px solid rgba(148,163,184,.08);text-align:center}.metric-label{font-size:9px;color:var(--muted)}.metric-value{font-size:15px;font-weight:900;margin-top:4px}
+.page-controls{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:10px 0 11px}
+.page-size-wrap{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:10px}.page-size-wrap select{width:auto;min-width:70px;padding:8px 9px;font-size:11px}
+.pagination{display:flex;align-items:center;gap:6px}.page-btn{width:38px;height:38px;border-radius:11px;background:rgba(17,29,47,.86);border:1px solid var(--border);color:var(--text);display:grid;place-items:center;cursor:pointer}.page-btn:disabled{opacity:.35;cursor:default}
+.page-label{font-size:10px;color:var(--muted);min-width:78px;text-align:center}
+.code-list{display:flex;flex-direction:column;gap:9px}
+.code-row{background:linear-gradient(180deg,rgba(14,23,38,.97),rgba(10,16,28,.97));border:1px solid var(--border);border-radius:17px;padding:12px;cursor:pointer}
+.code-row-top{display:flex;align-items:center;justify-content:space-between;gap:8px}.row-main{min-width:0}.row-code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:16px;font-weight:900;letter-spacing:.25px;word-break:break-all}
+.row-sub{font-size:10px;color:var(--muted);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row-badges{display:flex;flex-wrap:wrap;gap:5px;justify-content:flex-start;margin-top:9px}.badge{display:inline-flex;align-items:center;gap:5px;min-height:25px;padding:0 8px;border-radius:9px;font-size:9px;font-weight:800}
+.badge-available{background:var(--success-soft);color:var(--success)}.badge-sold{background:var(--danger-soft);color:var(--danger)}.badge-paid{background:var(--info-soft);color:#79bcff}.badge-unpaid{background:var(--warning-soft);color:#ffd46a}.badge-duration{background:var(--primary-soft);color:#b5a6ff}.badge-expired{background:var(--orange-soft);color:var(--orange)}
+.empty-state{text-align:center;color:var(--muted);padding:34px 16px;background:rgba(14,23,38,.55);border:1px dashed var(--border-strong);border-radius:18px;font-size:12px}
+.bottom-nav{position:fixed;left:50%;bottom:12px;transform:translateX(-50%);width:min(calc(100% - 24px),640px);z-index:1200;padding:6px;border-radius:20px;background:rgba(9,15,26,.91);border:1px solid rgba(148,163,184,.16);backdrop-filter:blur(18px) saturate(1.15);box-shadow:0 18px 44px rgba(0,0,0,.38);display:grid;grid-template-columns:repeat(4,1fr);gap:5px}
+.nav-item{min-height:54px;border-radius:15px;background:transparent;color:var(--muted);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;cursor:pointer;font-size:9px}.nav-item.active{background:linear-gradient(135deg,rgba(109,74,255,.95),rgba(90,51,238,.95));color:#fff;box-shadow:0 8px 20px rgba(109,74,255,.2)}.nav-item svg{width:20px;height:20px}
+.more-sheet{position:fixed;inset:0;background:rgba(0,0,0,.48);z-index:2200;display:none;align-items:flex-end;justify-content:center}.more-sheet.active{display:flex}
+.more-panel{width:min(100%,640px);background:linear-gradient(180deg,#101a2b,#0b1220);border:1px solid var(--border-strong);border-bottom:0;border-radius:24px 24px 0 0;padding:10px 14px calc(18px + env(safe-area-inset-bottom));box-shadow:0 -18px 45px rgba(0,0,0,.34)}
+.sheet-handle{width:42px;height:4px;border-radius:999px;background:#334155;margin:0 auto 14px}.sheet-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+.sheet-btn{min-height:56px;padding:9px 10px;background:rgba(17,29,47,.8);border:1px solid var(--border);border-radius:15px;color:var(--text);display:flex;align-items:center;gap:9px;cursor:pointer;font-size:12px}.sheet-btn .sheet-icon{width:32px;height:32px;border-radius:10px;display:grid;place-items:center;background:var(--primary-soft);color:#b6a8ff;flex:none}.sheet-btn.danger{color:#ff7a83}.sheet-btn.danger .sheet-icon{background:var(--danger-soft);color:var(--danger)}
+.modal{display:none;position:fixed;inset:0;z-index:2000;background:rgba(0,0,0,.72);align-items:center;justify-content:center;padding:14px;backdrop-filter:blur(5px)}.modal.active{display:flex}
+.modal-content{width:min(100%,460px);max-height:88vh;overflow:auto;background:linear-gradient(180deg,#111d2f,#0b1220);border:1px solid var(--border-strong);border-radius:22px;padding:18px;box-shadow:var(--shadow)}
+.modal-title-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:13px}.modal-title{font-size:16px;font-weight:900}
+.modal-actions{display:flex;gap:8px;margin-top:14px}.modal-actions .btn{flex:1}
+.manage-prod-item,.trash-item{display:flex;justify-content:space-between;align-items:center;gap:8px;background:var(--bg-soft);padding:10px;border-radius:13px;margin-bottom:8px;border:1px solid var(--border)}
+.detail-sheet{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:2300;display:none;align-items:flex-end;justify-content:center}.detail-sheet.active{display:flex}
+.detail-panel{width:min(100%,640px);max-height:88vh;overflow:auto;background:linear-gradient(180deg,#111d2f,#0b1220);border:1px solid var(--border-strong);border-bottom:0;border-radius:24px 24px 0 0;padding:10px 14px calc(18px + env(safe-area-inset-bottom));box-shadow:0 -20px 48px rgba(0,0,0,.35)}
+.detail-handle{width:42px;height:4px;border-radius:999px;background:#334155;margin:0 auto 14px}.detail-code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:24px;font-weight:950;letter-spacing:.4px;word-break:break-all}.detail-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px}.detail-box{background:rgba(148,163,184,.05);border:1px solid rgba(148,163,184,.08);padding:10px;border-radius:13px}.detail-box .label{font-size:9px;color:var(--muted)}.detail-box .value{font-size:12px;margin-top:3px;word-break:break-word}.detail-actions{display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:7px;margin-top:14px}
+.toast{position:fixed;left:50%;bottom:84px;transform:translate(-50%,12px);opacity:0;pointer-events:none;z-index:5000;background:#132039;color:#fff;border:1px solid var(--border-strong);padding:11px 14px;border-radius:12px;font-size:12px;box-shadow:var(--shadow);transition:.2s ease;white-space:nowrap;max-width:calc(100% - 30px);overflow:hidden;text-overflow:ellipsis}.toast.show{opacity:1;transform:translate(-50%,0)}
+.loading{display:flex;align-items:center;justify-content:center;gap:8px;color:var(--muted);padding:28px}.spinner{width:18px;height:18px;border:2px solid rgba(255,255,255,.12);border-top-color:#a997ff;border-radius:50%;animation:spin .8s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
+@media (min-width:700px){body{padding-left:18px;padding-right:18px}.stat-card{min-height:118px}.insights{grid-template-columns:repeat(3,1fr)}.insight+.insight{border-top:0;border-right:1px solid var(--border);padding-right:15px}}
+@media (max-width:440px){.brand-text h1{font-size:18px}.brand-mark{width:44px;height:44px;border-radius:14px}.stat-card{min-height:100px;padding:11px 8px}.stat-value{font-size:21px}.product-tile{padding:12px}.product-icon{width:40px;height:40px}.metric-row{gap:5px}.metric{padding:9px 6px}}
+</style>
 </head>
 <body>
 
-    <!-- شاشة تسجيل الدخول -->
-    <div id="login-screen">
-        <div class="login-card">
-            <h2 style="margin-bottom: 8px;">تسجيل الدخول 🔒</h2>
-            <p style="font-size: 12px; color: var(--text-muted); margin-bottom: 16px;">اللوحة محمية بالسحابة</p>
-            <div class="form-group">
-                <input type="email" id="login-email" class="form-input" placeholder="البريد الإلكتروني">
-            </div>
-            <div class="form-group">
-                <input type="password" id="login-password" class="form-input" placeholder="كلمة المرور">
-            </div>
-            <button class="btn" style="width: 100%; margin-top: 10px;" onclick="login()">دخول</button>
-        </div>
+<div id="login-screen">
+  <div class="login-card">
+    <h2>تسجيل الدخول</h2>
+    <p>لوحة إدارة الأكواد الخاصة بك</p>
+    <div class="form-group"><input id="login-email" type="email" class="form-input" placeholder="البريد الإلكتروني" autocomplete="username"></div>
+    <div class="form-group"><input id="login-password" type="password" class="form-input" placeholder="كلمة المرور" autocomplete="current-password"></div>
+    <button class="btn" style="width:100%;margin-top:6px" onclick="login()">دخول</button>
+  </div>
+</div>
+
+<div id="app-content">
+  <header class="app-header">
+    <div class="brand">
+      <div class="brand-mark">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-3.2 3.2-5 7-5s6.2 1.8 7 5"/></svg>
+      </div>
+      <div class="brand-text">
+        <h1>إدارة أكواد التفعيل</h1>
+        <div class="subtitle"><span class="live-dot"></span> مربوط بالكامل سحابياً</div>
+      </div>
     </div>
+    <button class="icon-btn primary" aria-label="إضافة كود" onclick="openAddModal()">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+    </button>
+  </header>
 
-    <!-- التطبيق الرئيسي -->
-    <div id="app-content" style="display: none;">
-        <header>
-            <div>
-                <h1>إدارة أكواد التفعيل</h1>
-                <div style="font-size: 11px; color: var(--text-muted);">مربوط بالكامل سحابياً ☁️</div>
-            </div>
-            <div style="display: flex; gap: 6px; flex-wrap: wrap;">
-                <button class="btn btn-sm btn-secondary" onclick="openTrashModal()">🗑️ سلة المهملات</button>
-                <button class="btn btn-sm btn-secondary" onclick="openManageProductsModal()">⚙️ المنتجات</button>
-                <button class="btn btn-sm btn-secondary" onclick="backupData()">💾 نسخ احتياطي</button>
-                <button class="btn btn-sm btn-secondary" onclick="document.getElementById('restore-file-input').click()">📂 استعادة</button>
-                <button class="btn btn-sm btn-secondary" onclick="exportToCSV()">📊 إكسل</button>
-                <button class="btn btn-sm" onclick="openAddModal()">+ إضافة</button>
-                <button class="btn btn-secondary btn-sm" onclick="logout()">خروج</button>
-            </div>
-        </header>
+  <main>
+    <section id="view-home" class="page active">
+      <div class="section-title"><h2>نظرة سريعة</h2><span id="dashboard-updated">—</span></div>
+      <div class="stats-grid">
+        <div class="stat-card stat-primary"><div class="stat-head"><span>إجمالي الأكواد</span><span class="stat-icon">▣</span></div><div class="stat-value" id="stat-total">0</div><div class="stat-sub">غير محذوفة</div></div>
+        <div class="stat-card stat-danger"><div class="stat-head"><span>المباعة</span><span class="stat-icon">●</span></div><div class="stat-value" id="stat-sold">0</div><div class="stat-sub">كود</div></div>
+        <div class="stat-card stat-success"><div class="stat-head"><span>المتوفرة</span><span class="stat-icon">✓</span></div><div class="stat-value" id="stat-available">0</div><div class="stat-sub">في المخزون</div></div>
+      </div>
+      <div class="stats-grid">
+        <div class="stat-card stat-info"><div class="stat-head"><span>إجمالي المبيعات</span><span class="stat-icon">ر</span></div><div class="stat-value" id="stat-revenue">0 ر.س</div><div class="stat-sub">المحصّل</div></div>
+        <div class="stat-card stat-success"><div class="stat-head"><span>صافي الأرباح</span><span class="stat-icon">↗</span></div><div class="stat-value" id="stat-profit">0 ر.س</div><div class="stat-sub">بعد التكلفة</div></div>
+        <div class="stat-card stat-warning"><div class="stat-head"><span>أكواد منتهية</span><span class="stat-icon">!</span></div><div class="stat-value" id="stat-expired">0</div><div class="stat-sub">تحتاج متابعة</div></div>
+      </div>
 
-        <div class="stats-grid">
-            <div class="stat-card">
-                <div style="font-size: 11px; color: var(--text-muted)">الأكواد</div>
-                <div class="stat-value" id="stat-total">0</div>
-            </div>
-            <div class="stat-card">
-                <div style="font-size: 11px; color: var(--text-muted)">المتوفرة</div>
-                <div class="stat-value" style="color: var(--available-text)" id="stat-available">0</div>
-            </div>
-            <div class="stat-card">
-                <div style="font-size: 11px; color: var(--text-muted)">المباعة</div>
-                <div class="stat-value" style="color: var(--sold-text)" id="stat-sold">0</div>
-            </div>
-        </div>
+      <section class="insights" id="insights"></section>
 
-        <div class="finance-card">
-            <div>
-                <div style="font-size: 11px; color: #a5b4fc;">إجمالي المبيعات 💵</div>
-                <div style="font-size: 14px; font-weight: bold; color: #34d399;" id="stat-revenue">0 ر.س</div>
-            </div>
-            <div>
-                <div style="font-size: 11px; color: #a5b4fc;">صافي الأرباح 📈</div>
-                <div style="font-size: 14px; font-weight: bold; color: #38bdf8;" id="stat-profit">0 ر.س</div>
-            </div>
-            <div>
-                <div style="font-size: 11px; color: #a5b4fc;">الآجل / بضاعة ⏳</div>
-                <div style="font-size: 14px; font-weight: bold; color: #facc15;" id="stat-unpaid">0 ر.س</div>
-            </div>
-        </div>
-
-        <div class="filter-tabs">
-            <button class="tab-btn active" onclick="setFilter('all', this)">الكل 📋</button>
-            <button class="tab-btn" onclick="setFilter('available', this)">المتوفرة 🟢</button>
-            <button class="tab-btn" onclick="setFilter('sold', this)">المباعة 🔴</button>
-            <button class="tab-btn" onclick="setFilter('unpaid', this)">غير مسددة ⏳</button>
-        </div>
-
+      <div class="section-title"><h2>المنتجات</h2><span>اضغط للدخول</span></div>
+      <div class="search-row">
         <div class="search-box">
-            <input type="text" id="search-input" class="search-input" placeholder="🔍 ابحث بالعميل، الرقم، الكود..." oninput="render()">
+          <span class="search-icon">⌕</span>
+          <input id="home-product-search" class="search-input" placeholder="ابحث عن منتج..." oninput="renderProductList()">
+          <button id="home-clear" class="clear-search" onclick="clearProductSearch()">×</button>
         </div>
+      </div>
+      <div id="home-products" class="products-list"></div>
+    </section>
 
-        <!-- حاوية الأقسام والمنتجات الديناميكية -->
-        <div id="products-container"></div>
-    </div>
-
-    <input type="file" id="restore-file-input" accept="application/json,.json" style="display:none" onchange="handleRestoreFile(event)">
-
-    <!-- Modal إضافة أكواد -->
-    <div class="modal" id="addModal">
-        <div class="modal-content">
-            <h3 style="margin-bottom: 12px;">إضافة أكواد جديدة</h3>
-            <div class="form-group">
-                <label>المنتج / القسم</label>
-                <select id="add-product" onchange="onAddProductChange()"></select>
-            </div>
-            <div class="form-group">
-                <label>التكلفة الافتراضية للكود</label>
-                <input type="number" id="add-cost" class="form-input" placeholder="التكلفة">
-            </div>
-            <div class="form-group" id="add-duration-group" style="display: none;">
-                <label>مدة الاشتراك</label>
-                <select id="add-duration">
-                    <option value="شهري">شهري 🗓️</option>
-                    <option value="سنوي">سنوي 🗓️</option>
-                </select>
-            </div>
-            <div class="form-group">
-                <label>الأكواد (كود لكل سطر)</label>
-                <textarea id="add-codes-text" placeholder="CODE-1001&#10;CODE-1002"></textarea>
-            </div>
-            <div class="modal-actions">
-                <button class="btn" onclick="saveBatchCodes()">حفظ في السحابة</button>
-                <button class="btn btn-secondary" onclick="closeModal('addModal')">إلغاء</button>
-            </div>
+    <section id="view-products" class="page">
+      <div class="section-title"><h2>المنتجات</h2><span id="products-count-label">—</span></div>
+      <div class="search-row">
+        <div class="search-box">
+          <span class="search-icon">⌕</span>
+          <input id="products-search" class="search-input" placeholder="ابحث عن منتج..." oninput="renderProductList()">
+          <button id="products-clear" class="clear-search" onclick="clearProductsSearch()">×</button>
         </div>
-    </div>
+      </div>
+      <div id="products-list" class="products-list"></div>
+    </section>
 
-    <!-- Modal تعديل / بيع كود -->
-    <div class="modal" id="editModal">
-        <div class="modal-content">
-            <h3 style="margin-bottom: 12px;">تعديل بيانات الكود / بيع</h3>
-            <input type="hidden" id="edit-id">
-            <input type="hidden" id="edit-existing-sold">
-            <input type="hidden" id="edit-activated-at">
-            
-            <div class="form-group">
-                <label>المنتج / القسم</label>
-                <select id="edit-product-type" onchange="onEditProductChange()"></select>
-            </div>
-            <div class="form-group">
-                <label>الكود</label>
-                <input type="text" id="edit-code-val" class="form-input">
-            </div>
-            <div class="form-group">
-                <label>التكلفة (ريال)</label>
-                <input type="number" id="edit-cost" class="form-input" placeholder="تكلفة شراء الكود">
-            </div>
-            <div class="form-group">
-                <label>حالة الكود</label>
-                <select id="edit-status" onchange="toggleCustomerFields()">
-                    <option value="false">متوفر</option>
-                    <option value="true">مباع</option>
-                </select>
-            </div>
-            
-            <div class="form-group" id="edit-duration-group" style="display: none;">
-                <label>مدة الاشتراك</label>
-                <select id="edit-duration">
-                    <option value="شهري">شهري 🗓️</option>
-                    <option value="سنوي">سنوي 🗓️</option>
-                </select>
-            </div>
-
-            <div id="customer-fields">
-                <div class="form-group">
-                    <label>اسم العميل</label>
-                    <input type="text" id="edit-customer-name" class="form-input" placeholder="مثال: محمد علي">
-                </div>
-                <div class="form-group">
-                    <label>رقم الجوال</label>
-                    <input type="tel" id="edit-customer-phone" class="form-input" placeholder="05xxxxxxxx">
-                </div>
-                <div class="form-group">
-                    <label>سعر البيع (ريال)</label>
-                    <input type="number" id="edit-price" class="form-input" placeholder="مثال: 50">
-                </div>
-                <div class="form-group">
-                    <label>حالة السداد</label>
-                    <select id="edit-paid">
-                        <option value="true">تم السداد ✅</option>
-                        <option value="false">لم يتم السداد ⏳</option>
-                    </select>
-                </div>
-            </div>
-            <div class="modal-actions">
-                <button class="btn" onclick="saveEditCode()">حفظ التعديلات</button>
-                <button class="btn btn-secondary" onclick="closeModal('editModal')">إلغاء</button>
-            </div>
+    <section id="view-product" class="page">
+      <div class="back-row">
+        <button class="back-btn" onclick="navigateProducts()">→ المنتجات</button>
+        <button class="icon-btn" aria-label="إضافة كود" onclick="openAddModal(currentProduct)">+</button>
+      </div>
+      <div class="product-hero">
+        <div class="product-hero-top">
+          <div>
+            <div class="product-hero-name" id="product-view-name">—</div>
+            <div class="product-hero-meta" id="product-view-meta">—</div>
+          </div>
+          <button class="btn btn-secondary" onclick="openManageProductsModal()">إدارة</button>
         </div>
-    </div>
-
-    <!-- Modal إدارة المنتجات / الأقسام والتكلفة -->
-    <div class="modal" id="manageProductsModal">
-        <div class="modal-content">
-            <h3 style="margin-bottom: 12px;">⚙️ إدارة المنتجات والتكلفة</h3>
-            <div class="form-group">
-                <label>إضافة منتج/قسم جديد</label>
-                <div style="display: flex; gap: 6px; margin-bottom: 6px;">
-                    <input type="text" id="new-product-name" class="form-input" placeholder="اسم المنتج..." style="flex:2;">
-                    <input type="number" id="new-product-cost" class="form-input" placeholder="التكلفة" style="flex:1;">
-                </div>
-                <button class="btn btn-sm" style="width:100%" onclick="addNewProduct()">+ إضافة المنتج</button>
-            </div>
-            <hr style="border-color: var(--border-color); margin: 12px 0;">
-            <label style="font-size: 12px; color: var(--text-muted); display: block; margin-bottom: 8px;">المنتجات والتكلفة الثابتة لكل منها:</label>
-            <div id="products-list-manage"></div>
-            <div class="modal-actions">
-                <button class="btn btn-secondary" onclick="closeModal('manageProductsModal')">إغلاق</button>
-            </div>
+        <div class="metric-row">
+          <div class="metric"><div class="metric-label">المعروض</div><div class="metric-value" id="product-page-visible">—</div></div>
+          <div class="metric"><div class="metric-label">التكلفة</div><div class="metric-value" id="product-page-cost">—</div></div>
+          <div class="metric"><div class="metric-label">الصفحة</div><div class="metric-value" id="product-page-number">1</div></div>
         </div>
-    </div>
+      </div>
 
-    <!-- Modal سلة المهملات -->
-    <div class="modal" id="trashModal">
-        <div class="modal-content">
-            <h3 style="margin-bottom: 12px;">🗑️ سلة المهملات (الأكواد المحذوفة)</h3>
-            <p style="font-size: 11px; color: var(--text-muted); margin-bottom: 12px;">يمكنك استرجاع أي كود تم حذفه بالخطأ أو حذفه نهائياً.</p>
-            <div id="trash-list" style="max-height: 300px; overflow-y: auto;"></div>
-            <div class="modal-actions" style="margin-top: 16px;">
-                <button class="btn btn-secondary" onclick="closeModal('trashModal')">إغلاق</button>
-            </div>
+      <div class="search-row">
+        <div class="search-box">
+          <span class="search-icon">⌕</span>
+          <input id="code-search" class="search-input" placeholder="ابحث في الصفحة أو اضغط ↯ للبحث الشامل..." oninput="applyProductPageSearch()">
+          <button id="code-search-clear" class="clear-search" onclick="clearCodeSearch()">×</button>
         </div>
+        <button class="icon-btn" onclick="runExactProductSearch()" aria-label="بحث شامل">↯</button>
+      </div>
+
+      <div class="filters" id="product-filters">
+        <button class="filter-chip active" data-filter="all" onclick="setProductFilter('all',this)">الكل</button>
+        <button class="filter-chip" data-filter="available" onclick="setProductFilter('available',this)"><span class="filter-dot" style="background:#27d17f"></span>المتوفرة</button>
+        <button class="filter-chip" data-filter="sold" onclick="setProductFilter('sold',this)"><span class="filter-dot" style="background:#ff4d5d"></span>المباعة</button>
+        <button class="filter-chip" data-filter="unpaid" onclick="setProductFilter('unpaid',this)"><span class="filter-dot" style="background:#f5b942"></span>غير مسددة</button>
+        <button class="filter-chip" data-filter="expired" onclick="setProductFilter('expired',this)"><span class="filter-dot" style="background:#ff9d66"></span>المنتهية</button>
+      </div>
+
+      <div class="page-controls">
+        <div class="page-size-wrap"><span>عرض</span><select id="page-size" onchange="changePageSize()"><option value="25">25</option><option value="50" selected>50</option><option value="100">100</option></select><span>كود</span></div>
+        <div class="pagination">
+          <button id="prev-page" class="page-btn" onclick="goPrevPage()">‹</button>
+          <span class="page-label" id="page-label">الصفحة 1</span>
+          <button id="next-page" class="page-btn" onclick="goNextPage()">›</button>
+        </div>
+      </div>
+
+      <div id="product-loading" class="loading hidden"><span class="spinner"></span>جارٍ تحميل الأكواد...</div>
+      <div id="product-code-list" class="code-list"></div>
+      <div id="product-search-note" class="empty-state hidden"></div>
+    </section>
+  </main>
+</div>
+
+<nav class="bottom-nav" id="bottom-nav">
+  <button id="nav-home" class="nav-item active" onclick="navigateHome()"><span>⌂</span><span>الرئيسية</span></button>
+  <button id="nav-products" class="nav-item" onclick="navigateProducts()"><span>▣</span><span>المنتجات</span></button>
+  <button id="nav-search" class="nav-item" onclick="focusGlobalSearch()"><span>⌕</span><span>بحث</span></button>
+  <button id="nav-more" class="nav-item" onclick="openMoreSheet()"><span>•••</span><span>المزيد</span></button>
+</nav>
+
+<div id="moreSheet" class="more-sheet" onclick="if(event.target===this)closeMoreSheet()">
+  <div class="more-panel">
+    <div class="sheet-handle"></div>
+    <div class="sheet-grid">
+      <button class="sheet-btn" onclick="openManageProductsModal();closeMoreSheet()">⚙️ إدارة المنتجات</button>
+      <button class="sheet-btn" onclick="openTrashModal();closeMoreSheet()">🗑️ سلة المهملات</button>
+      <button class="sheet-btn" onclick="backupData();closeMoreSheet()">💾 نسخ احتياطي</button>
+      <button class="sheet-btn" onclick="document.getElementById('restore-file-input').click();closeMoreSheet()">↩️ استعادة نسخة</button>
+      <button class="sheet-btn" onclick="exportToCSV();closeMoreSheet()">📊 تصدير Excel</button>
+      <button class="sheet-btn danger" onclick="logout();closeMoreSheet()">↪ تسجيل الخروج</button>
     </div>
-
-    <script>
-        const firebaseConfig = {
-          apiKey: "AIzaSyCncrKupuiVsR0jVWO6JA8zNQJWZajQkuw",
-          authDomain: "code-manager-ba3f8.firebaseapp.com",
-          projectId: "code-manager-ba3f8",
-          storageBucket: "code-manager-ba3f8.firebasestorage.app",
-          messagingSenderId: "820573873016",
-          appId: "1:820573873016:web:00da84d7ee8eb359c8de8d"
-        };
-
-        firebase.initializeApp(firebaseConfig);
-        const auth = firebase.auth();
-        const db = firebase.firestore();
-
-        let codesData = [];
-        let productsMap = {
-            "متجر تطبيقات بلس": 15,
-            "أكواد GPS": 25
-        };
-        let currentFilter = 'all';
-        let unsubscribeProducts = null;
-        let unsubscribeCodes = null;
-
-        // منع XSS: تحويل أي نص لعرض آمن بدل حقنه كـ HTML
-        function escapeHtml(str) {
-            const div = document.createElement('div');
-            div.textContent = str ?? '';
-            return div.innerHTML;
-        }
-
-        auth.onAuthStateChanged(user => {
-            if (user) {
-                document.getElementById('login-screen').style.display = 'none';
-                document.getElementById('app-content').style.display = 'block';
-                fetchProductsCategory();
-                fetchCodes();
-            } else {
-                document.getElementById('login-screen').style.display = 'flex';
-                document.getElementById('app-content').style.display = 'none';
-            }
-        });
-
-        function login() {
-            const e = document.getElementById('login-email').value;
-            const p = document.getElementById('login-password').value;
-            auth.signInWithEmailAndPassword(e, p).catch(err => alert('خطأ: ' + err.message));
-        }
-
-        function logout() {
-            if (unsubscribeProducts) { unsubscribeProducts(); unsubscribeProducts = null; }
-            if (unsubscribeCodes) { unsubscribeCodes(); unsubscribeCodes = null; }
-            auth.signOut();
-        }
-
-        function fetchProductsCategory() {
-            if (unsubscribeProducts) unsubscribeProducts();
-            unsubscribeProducts = db.collection('settings').doc('categories_v2').onSnapshot(doc => {
-                if (doc.exists && doc.data().map) {
-                    productsMap = doc.data().map;
-                } else {
-                    db.collection('settings').doc('categories_v2').set({ map: productsMap });
-                }
-                updateProductSelects();
-                render();
-            });
-        }
-
-        function updateProductSelects() {
-            const addSelect = document.getElementById('add-product');
-            const editSelect = document.getElementById('edit-product-type');
-            addSelect.innerHTML = '';
-            editSelect.innerHTML = '';
-            Object.keys(productsMap).forEach(p => {
-                const opt1 = document.createElement('option');
-                opt1.value = p; opt1.textContent = p;
-                addSelect.appendChild(opt1);
-                const opt2 = document.createElement('option');
-                opt2.value = p; opt2.textContent = p;
-                editSelect.appendChild(opt2);
-            });
-            onAddProductChange();
-        }
-
-        function onAddProductChange() {
-            const pName = document.getElementById('add-product').value;
-            if(pName && productsMap[pName] !== undefined) {
-                document.getElementById('add-cost').value = productsMap[pName];
-            }
-            const addDurationGroup = document.getElementById('add-duration-group');
-            if (pName === 'أكواد GPS') {
-                addDurationGroup.style.display = 'block';
-            } else {
-                addDurationGroup.style.display = 'none';
-            }
-        }
-
-        function onEditProductChange() {
-            const pName = document.getElementById('edit-product-type').value;
-            const editDurationGroup = document.getElementById('edit-duration-group');
-            if (pName === 'أكواد GPS') {
-                editDurationGroup.style.display = 'block';
-            } else {
-                editDurationGroup.style.display = 'none';
-            }
-        }
-
-        function fetchCodes() {
-            if (unsubscribeCodes) unsubscribeCodes();
-            unsubscribeCodes = db.collection('products').onSnapshot(snapshot => {
-                codesData = [];
-                snapshot.forEach(doc => {
-                    codesData.push({ id: doc.id, ...doc.data() });
-                });
-                render();
-            });
-        }
-
-        function setFilter(filterType, btn) {
-            currentFilter = filterType;
-            document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-            btn.classList.add('active');
-            render();
-        }
-
-        function formatWhatsappUrl(phone) {
-            if (!phone) return '';
-            let cleaned = phone.replace(/\D/g, '');
-            if (cleaned.startsWith('05')) cleaned = '966' + cleaned.substring(1);
-            else if (cleaned.startsWith('5')) cleaned = '966' + cleaned;
-            return `https://wa.me/${cleaned}`;
-        }
-
-        function formatActivatedAt(value) {
-            if (!value) return '';
-            if (value && typeof value.toDate === 'function') {
-                const d = value.toDate();
-                const pad = n => String(n).padStart(2, '0');
-                return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-            }
-            if (typeof value === 'number') {
-                const d = new Date(value);
-                if (!isNaN(d.getTime())) {
-                    const pad = n => String(n).padStart(2, '0');
-                    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-                }
-            }
-            return String(value);
-        }
-
-        function timestampToBackupValue(value) {
-            if (value && typeof value.toMillis === 'function') return { __type: 'timestamp', value: value.toMillis() };
-            return value;
-        }
-
-        function backupValueToFirestore(value) {
-            if (value && value.__type === 'timestamp' && typeof value.value === 'number') return firebase.firestore.Timestamp.fromMillis(value.value);
-            return value;
-        }
-
-        function normalizeCodeForCompare(code) {
-            return String(code || '').trim().toLowerCase();
-        }
-
-        function csvEscape(value) {
-            let text = String(value ?? '');
-            if (/^[=+\-@]/.test(text)) text = "'" + text;
-            return `"${text.replace(/"/g, '""')}"`;
-        }
-
-        async function downloadJson(filename, data) {
-            const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' });
-            const url = URL.createObjectURL(blob);
-            const link = document.createElement('a');
-            link.href = url;
-            link.download = filename;
-            document.body.appendChild(link);
-            link.click();
-            link.remove();
-            setTimeout(() => URL.revokeObjectURL(url), 1000);
-        }
-
-        function sendWhatsappMessage(phone, codeName, codeVal) {
-            let url = formatWhatsappUrl(phone);
-            if (!url) return alert('رقم الجوال غير صحيح');
-
-            let text = '';
-            if (codeName === 'متجر تطبيقات بلس') {
-                text = `🌟 *أهلاً بك عزيزي!*\n\nشكراً لتعاملك معنا 💙\nإليك بياناتك وشرح التفعيل بالتفصيل:\n\n📱 *اشتراك متجر تطبيقات بلس سنه*\n🔑 *كود الاشتراك :* *${codeVal}*\n🌐 *رابط المتجر :* plsko.com\n\n🎬 *شرح تثبيت المتجر:*\nhttps://youtu.be/rHuF3ItBQMc\n\n⚠️ *خطوات مهمة للتفعيل:*\n1️⃣ *تأكد من إيقاف حماية الجهاز المسروق:*\n(الإعدادات / البصمة والدخول / قم بتعطيل حماية الجهاز المسروق)\n\n2️⃣ *بعد تثبيت تطبيق المتجر تفعيل نمط المطور:*\n(الإعدادات / الخصوصية والامن / فعل نمط المطور)`;
-            } else if (codeName === 'أكواد GPS') {
-                text = `🌟 *أهلاً بك عزيزي!*\n\nشكراً لتعاملك معنا 💙\nإليك *كود تفعيل تغيير الموقع (GPS)* الخاص بك:\n\n🔑 *الكود:* *${codeVal}*\n\nنتمنى لك تجربة ممتعة! ✨`;
-            } else {
-                text = `🌟 *أهلاً بك عزيزي!*\n\nشكراً لتعاملك معنا 💙\nإليك كود التفعيل الخاص بك (${codeName}):\n\n🔑 *الكود:* *${codeVal}*`;
-            }
-
-            window.open(`${url}?text=${encodeURIComponent(text)}`, '_blank');
-        }
-
-        function render() {
-            const query = document.getElementById('search-input').value.trim().toLowerCase();
-            const container = document.getElementById('products-container');
-            container.innerHTML = '';
-
-            const sectionsMap = {};
-            Object.keys(productsMap).forEach(p => {
-                const sec = document.createElement('div');
-                sec.className = 'product-section';
-
-                const header = document.createElement('div');
-                header.className = 'product-header';
-
-                const h3 = document.createElement('h3');
-                h3.textContent = `📦 ${p} `;
-                const costSpan = document.createElement('span');
-                costSpan.style.cssText = 'font-size:12px; color:var(--text-muted)';
-                costSpan.textContent = `(تكلفة: ${productsMap[p]} ر.س)`;
-                h3.appendChild(costSpan);
-
-                const addBtn = document.createElement('button');
-                addBtn.className = 'btn btn-sm';
-                addBtn.textContent = '+ إضافة';
-                addBtn.onclick = () => openAddModal(p);
-
-                header.append(h3, addBtn);
-
-                const list = document.createElement('div');
-                list.className = 'code-list';
-
-                sec.append(header, list);
-                container.appendChild(sec);
-                sectionsMap[p] = list;
-            });
-
-            let total = 0;
-            let available = 0;
-            let sold = 0;
-            let totalRevenue = 0;
-            let totalProfit = 0;
-            let totalUnpaid = 0;
-
-            codesData.forEach(item => {
-                if (item.deleted === true) return;
-
-                total++;
-                const isSold = item.sold === true;
-                const isPaid = item.paid !== false;
-                const price = parseFloat(item.price) || 0;
-                const cost = (item.cost !== undefined && item.cost !== null) ? parseFloat(item.cost) : (productsMap[item.product_name] || 0);
-
-                if (!isSold) available++;
-                if (isSold) {
-                    sold++;
-                    if (isPaid) {
-                        totalRevenue += price;
-                        totalProfit += (price - cost);
-                    } else {
-                        totalUnpaid += price;
-                    }
-                }
-
-                if (currentFilter === 'available' && isSold) return;
-                if (currentFilter === 'sold' && !isSold) return;
-                if (currentFilter === 'unpaid' && (!isSold || isPaid)) return;
-
-                const match = String(item.code || '').toLowerCase().includes(query) ||
-                              String(item.customer_name || '').toLowerCase().includes(query) ||
-                              String(item.customer_phone || '').includes(query);
-
-                if (!match) return;
-
-                const card = createCard(item, cost);
-                const listElem = sectionsMap[item.product_name];
-                if (listElem) {
-                    listElem.appendChild(card);
-                } else {
-                    if(container.firstChild) container.firstChild.querySelector('.code-list').appendChild(card);
-                }
-            });
-
-            document.getElementById('stat-total').innerText = total;
-            document.getElementById('stat-available').innerText = available;
-            document.getElementById('stat-sold').innerText = sold;
-            document.getElementById('stat-revenue').innerText = totalRevenue + ' ر.س';
-            document.getElementById('stat-profit').innerText = totalProfit + ' ر.س';
-            document.getElementById('stat-unpaid').innerText = totalUnpaid + ' ر.س';
-        }
-
-        function createCard(item, cost) {
-            const div = document.createElement('div');
-            div.className = 'code-card';
-            const isSold = item.sold === true;
-            const isPaid = item.paid !== false;
-            const displayDuration = item.product_name === 'متجر تطبيقات بلس' ? 'سنة 🗓️' : item.duration;
-
-            // ----- الصف العلوي: بيانات الكود -----
-            const top = document.createElement('div');
-            top.className = 'code-top';
-
-            const info = document.createElement('div');
-            info.className = 'code-info';
-
-            const codeSpan = document.createElement('span');
-            codeSpan.className = 'code-val';
-            codeSpan.textContent = item.code;
-
-            const costTag = document.createElement('span');
-            costTag.className = 'cost-tag';
-            costTag.textContent = ` (تكلفة: ${cost} ر.س)`;
-
-            info.append(codeSpan, costTag);
-
-            if (isSold && (item.customer_name || item.customer_phone || item.price || item.activated_at)) {
-                const custRow = document.createElement('div');
-                custRow.className = 'customer-inline';
-
-                if (item.customer_name) {
-                    const nameSpan = document.createElement('span');
-                    nameSpan.textContent = `👤 ${item.customer_name}`;
-                    custRow.appendChild(nameSpan);
-                }
-                if (item.customer_phone) {
-                    const waUrl = formatWhatsappUrl(item.customer_phone);
-                    const a = document.createElement('a');
-                    a.href = waUrl;
-                    a.target = '_blank';
-                    a.className = 'wa-link';
-                    a.textContent = `💬 ${item.customer_phone}`;
-                    custRow.appendChild(a);
-                }
-                if (item.price) {
-                    const priceSpan = document.createElement('span');
-                    priceSpan.style.color = '#facc15';
-                    priceSpan.textContent = `💰 ${item.price} ر.س`;
-                    custRow.appendChild(priceSpan);
-                }
-                if (item.activated_at) {
-                    const dateSpan = document.createElement('span');
-                    dateSpan.style.color = '#a5b4fc';
-                    dateSpan.textContent = `📅 ${formatActivatedAt(item.activated_at)}`;
-                    custRow.appendChild(dateSpan);
-                }
-                info.appendChild(custRow);
-            }
-
-            const badges = document.createElement('div');
-            badges.className = 'badges-group';
-
-            const durBadge = document.createElement('span');
-            durBadge.className = 'badge badge-duration';
-            durBadge.textContent = displayDuration || 'سنة';
-            badges.appendChild(durBadge);
-
-            if (isSold) {
-                const paidBadge = document.createElement('span');
-                paidBadge.className = `badge ${isPaid ? 'badge-paid' : 'badge-unpaid'}`;
-                paidBadge.textContent = isPaid ? 'تم السداد ✅' : 'لم يتم السداد ⏳';
-                badges.appendChild(paidBadge);
-            }
-
-            const statusBadge = document.createElement('span');
-            statusBadge.className = `badge ${isSold ? 'badge-sold' : 'badge-available'}`;
-            statusBadge.textContent = isSold ? 'مباع' : 'متوفر';
-            badges.appendChild(statusBadge);
-
-            top.append(info, badges);
-
-            // ----- صف الإجراءات -----
-            const actions = document.createElement('div');
-            actions.className = 'code-actions';
-
-            const copyBtn = document.createElement('button');
-            copyBtn.className = 'btn btn-sm btn-secondary';
-            copyBtn.textContent = '📋 نسخ';
-            copyBtn.onclick = () => copyCode(item.code);
-            actions.appendChild(copyBtn);
-
-            if (isSold && item.customer_phone) {
-                const waBtn = document.createElement('button');
-                waBtn.className = 'btn btn-sm btn-success';
-                waBtn.textContent = '📲 إرسال كود';
-                waBtn.onclick = () => sendWhatsappMessage(item.customer_phone, item.product_name, item.code);
-                actions.appendChild(waBtn);
-            }
-
-            const editBtn = document.createElement('button');
-            editBtn.className = 'btn btn-sm';
-            editBtn.textContent = '✏️ تعديل / بيع';
-            editBtn.onclick = () => openEditModal(item.id);
-            actions.appendChild(editBtn);
-
-            const delBtn = document.createElement('button');
-            delBtn.className = 'btn btn-sm btn-danger';
-            delBtn.textContent = '🗑️ حذف';
-            delBtn.onclick = () => moveToTrash(item.id);
-            actions.appendChild(delBtn);
-
-            div.append(top, actions);
-            return div;
-        }
-
-        async function saveBatchCodes() {
-            const productName = document.getElementById('add-product').value;
-            const costVal = parseFloat(document.getElementById('add-cost').value) || 0;
-            const durationVal = productName === 'أكواد GPS' ? document.getElementById('add-duration').value : 'سنة';
-            const rawText = document.getElementById('add-codes-text').value;
-            let lines = rawText.split('\n').map(l => l.trim()).filter(l => l.length > 0);
-
-            if (lines.length === 0) return alert('ادخل كود واحد على الأقل');
-
-            // إزالة التكرار داخل النص نفسه، وتجاهل الأكواد الموجودة مسبقاً (غير المحذوفة)
-            const existingCodes = new Set(codesData.filter(i => !i.deleted).map(i => normalizeCodeForCompare(i.code)));
-            const seen = new Set();
-            const uniqueLines = [];
-            lines.forEach(code => {
-                const key = normalizeCodeForCompare(code);
-                if (!seen.has(key)) { seen.add(key); uniqueLines.push(code); }
-            });
-            const newLines = uniqueLines.filter(c => !existingCodes.has(normalizeCodeForCompare(c)));
-            const skippedCount = lines.length - newLines.length;
-
-            if (newLines.length === 0) {
-                return alert('كل الأكواد المدخلة مكررة ومضافة مسبقاً');
-            }
-
-            try {
-                const batch = db.batch();
-                newLines.forEach(c => {
-                    const ref = db.collection('products').doc();
-                    batch.set(ref, {
-                        product_name: productName,
-                        code: c,
-                        cost: costVal,
-                        duration: durationVal,
-                        sold: false,
-                        paid: true,
-                        price: 0,
-                        activated_at: '',
-                        deleted: false,
-                        createdAt: firebase.firestore.FieldValue.serverTimestamp()
-                    });
-                });
-
-                await batch.commit();
-                document.getElementById('add-codes-text').value = '';
-                closeModal('addModal');
-                if (skippedCount > 0) {
-                    alert(`تم حفظ ${newLines.length} كود. تم تجاهل ${skippedCount} كود مكرر.`);
-                }
-            } catch (err) {
-                console.error(err);
-                alert('حدث خطأ أثناء الحفظ، حاول مرة أخرى');
-            }
-        }
-
-        async function saveEditCode() {
-            const id = document.getElementById('edit-id').value;
-            const productName = document.getElementById('edit-product-type').value;
-            const codeVal = document.getElementById('edit-code-val').value.trim();
-            const costRaw = document.getElementById('edit-cost').value;
-            const costVal = parseFloat(costRaw);
-            const isSold = document.getElementById('edit-status').value === 'true';
-            const wasPreviouslySold = document.getElementById('edit-existing-sold').value === 'true';
-            const currentItem = codesData.find(c => c.id === id);
-            if (!currentItem) return alert('الكود غير موجود');
-            if (!codeVal) return alert('أدخل الكود');
-            if (costRaw !== '' && (isNaN(costVal) || costVal < 0)) return alert('التكلفة يجب أن تكون رقمًا صحيحًا أو صفرًا');
-
-            const duplicate = codesData.find(item => item.deleted !== true && item.id !== id && normalizeCodeForCompare(item.code) === normalizeCodeForCompare(codeVal));
-            if (duplicate) return alert('هذا الكود موجود مسبقًا في النظام');
-
-            const isPaid = document.getElementById('edit-paid').value === 'true';
-            const duration = productName === 'أكواد GPS' ? document.getElementById('edit-duration').value : 'سنة';
-            const name = document.getElementById('edit-customer-name').value.trim();
-            const phone = document.getElementById('edit-customer-phone').value.trim();
-            const priceRaw = document.getElementById('edit-price').value;
-            const priceVal = parseFloat(priceRaw);
-            const price = priceRaw === '' ? 0 : priceVal;
-            if (isSold && priceRaw !== '' && (isNaN(price) || price < 0)) return alert('سعر البيع يجب أن يكون رقمًا صحيحًا أو صفرًا');
-            if (isSold && !name && !phone) return alert('أدخل اسم العميل أو رقم الجوال');
-
-            let activatedAt = currentItem.activated_at || '';
-            if (isSold && !wasPreviouslySold) activatedAt = firebase.firestore.FieldValue.serverTimestamp();
-            else if (!isSold) activatedAt = '';
-
-            const updateData = {
-                product_name: productName,
-                code: codeVal,
-                cost: costRaw === '' ? 0 : costVal,
-                sold: isSold,
-                paid: isPaid,
-                customer_name: name,
-                customer_phone: phone,
-                price: price,
-                duration: duration,
-                activated_at: activatedAt
-            };
-
-            try {
-                await db.collection('products').doc(id).update(updateData);
-                closeModal('editModal');
-            } catch (err) {
-                console.error(err);
-                alert('تعذر حفظ التعديلات، حاول مرة أخرى');
-            }
-        }
-
-        async function moveToTrash(id) {
-            if (confirm('هل أنت متأكد من نقل هذا الكود إلى سلة المهملات؟')) {
-                try {
-                    await db.collection('products').doc(id).update({ deleted: true });
-                } catch (err) {
-                    console.error(err);
-                    alert('تعذر نقل الكود لسلة المهملات');
-                }
-            }
-        }
-
-        function openTrashModal() {
-            const trashList = document.getElementById('trash-list');
-            trashList.innerHTML = '';
-            
-            const deletedItems = codesData.filter(item => item.deleted === true);
-            
-            if (deletedItems.length === 0) {
-                const empty = document.createElement('p');
-                empty.style.cssText = 'text-align:center; color:var(--text-muted); padding: 20px;';
-                empty.textContent = 'سلة المهملات فارغة 📭';
-                trashList.appendChild(empty);
-            } else {
-                deletedItems.forEach(item => {
-                    const row = document.createElement('div');
-                    row.className = 'trash-item';
-
-                    const left = document.createElement('div');
-                    const codeSpan = document.createElement('span');
-                    codeSpan.style.cssText = 'font-family:monospace; font-weight:bold;';
-                    codeSpan.textContent = item.code;
-                    const prodDiv = document.createElement('div');
-                    prodDiv.style.cssText = 'font-size:11px; color:var(--text-muted)';
-                    prodDiv.textContent = `القسم: ${item.product_name}`;
-                    left.append(codeSpan, prodDiv);
-
-                    const right = document.createElement('div');
-                    right.style.cssText = 'display:flex; gap:6px;';
-                    const restoreBtn = document.createElement('button');
-                    restoreBtn.className = 'btn btn-sm btn-success';
-                    restoreBtn.textContent = '♻️ استرجاع';
-                    restoreBtn.onclick = () => restoreCode(item.id);
-                    const delBtn = document.createElement('button');
-                    delBtn.className = 'btn btn-sm btn-danger';
-                    delBtn.textContent = '❌ حذف نهائي';
-                    delBtn.onclick = () => permanentDelete(item.id);
-                    right.append(restoreBtn, delBtn);
-
-                    row.append(left, right);
-                    trashList.appendChild(row);
-                });
-            }
-            document.getElementById('trashModal').classList.add('active');
-        }
-
-        async function restoreCode(id) {
-            try {
-                await db.collection('products').doc(id).update({ deleted: false });
-                openTrashModal();
-            } catch (err) {
-                console.error(err);
-                alert('تعذر استرجاع الكود');
-            }
-        }
-
-        async function permanentDelete(id) {
-            if (confirm('تحذير: سيتم حذف الكود نهائياً ولن يمكنك استرجاعه. هل أنت متأكد؟')) {
-                try {
-                    await db.collection('products').doc(id).delete();
-                    openTrashModal();
-                } catch (err) {
-                    console.error(err);
-                    alert('تعذر حذف الكود');
-                }
-            }
-        }
-
-        function openManageProductsModal() {
-            const listDiv = document.getElementById('products-list-manage');
-            listDiv.innerHTML = '';
-            Object.keys(productsMap).forEach((p) => {
-                const row = document.createElement('div');
-                row.className = 'manage-prod-item';
-
-                const left = document.createElement('div');
-                const strong = document.createElement('strong');
-                strong.textContent = `📦 ${p}`;
-                const costDiv = document.createElement('div');
-                costDiv.style.cssText = 'font-size:11px; color:var(--text-muted)';
-                costDiv.textContent = `التكلفة الحالية: ${productsMap[p]} ر.س`;
-                left.append(strong, costDiv);
-
-                const right = document.createElement('div');
-                right.style.cssText = 'display:flex; gap:4px;';
-                const editBtn = document.createElement('button');
-                editBtn.className = 'btn btn-sm btn-secondary';
-                editBtn.textContent = '✏️ تعديل';
-                editBtn.onclick = () => editProductCost(p);
-                const delBtn = document.createElement('button');
-                delBtn.className = 'btn btn-sm btn-danger';
-                delBtn.textContent = 'حذف';
-                delBtn.onclick = () => removeProductCategory(p);
-                right.append(editBtn, delBtn);
-
-                row.append(left, right);
-                listDiv.appendChild(row);
-            });
-            document.getElementById('manageProductsModal').classList.add('active');
-        }
-
-        async function editProductCost(pName) {
-            const currentCost = productsMap[pName] || 0;
-            const newCostStr = prompt(`أدخل التكلفة الجديدة لمنتج (${pName}):`, currentCost);
-            if (newCostStr !== null) {
-                const newCost = parseFloat(newCostStr);
-                if (!isNaN(newCost)) {
-                    try {
-                        productsMap[pName] = newCost;
-                        await db.collection('settings').doc('categories_v2').set({ map: productsMap });
-                        openManageProductsModal();
-                    } catch (err) {
-                        console.error(err);
-                        alert('تعذر تحديث التكلفة');
-                    }
-                } else {
-                    alert('الرجاء إدخال رقم صحيح');
-                }
-            }
-        }
-
-        async function addNewProduct() {
-            const name = document.getElementById('new-product-name').value.trim();
-            const cost = parseFloat(document.getElementById('new-product-cost').value) || 0;
-            if (!name) return alert('اكتب اسم المنتج');
-            if (productsMap[name] !== undefined) return alert('هذا المنتج موجود مسبقاً');
-
-            try {
-                productsMap[name] = cost;
-                await db.collection('settings').doc('categories_v2').set({ map: productsMap });
-                document.getElementById('new-product-name').value = '';
-                document.getElementById('new-product-cost').value = '';
-                openManageProductsModal();
-            } catch (err) {
-                console.error(err);
-                alert('تعذر إضافة المنتج');
-            }
-        }
-
-        async function removeProductCategory(pName) {
-            const hasCodes = codesData.some(item => item.product_name === pName);
-            if (hasCodes) return alert(`لا يمكن حذف القسم (${pName}) لأنه مرتبط بأكواد موجودة. قم بحذف/نقل الأكواد أولاً.`);
-            if (!confirm(`هل أنت متأكد من حذف قسم (${pName})؟`)) return;
-            try {
-                const updatedMap = { ...productsMap };
-                delete updatedMap[pName];
-                await db.collection('settings').doc('categories_v2').set({ map: updatedMap });
-            } catch (err) {
-                console.error(err);
-                alert('تعذر حذف المنتج');
-            }
-        }
-
-        async function commitInChunks(operations, chunkSize = 400) {
-            for (let i = 0; i < operations.length; i += chunkSize) {
-                const batch = db.batch();
-                operations.slice(i, i + chunkSize).forEach(op => {
-                    if (op.type === 'set') batch.set(op.ref, op.data, op.options || {});
-                    else if (op.type === 'update') batch.update(op.ref, op.data);
-                    else if (op.type === 'delete') batch.delete(op.ref);
-                });
-                await batch.commit();
-            }
-        }
-
-        function exportToCSV() {
-            const rows = [[
-                'المنتج', 'الكود', 'المدة', 'تاريخ التفعيل', 'التكلفة', 'سعر البيع',
-                'الربح', 'الحالة', 'حالة السداد', 'العميل', 'الجوال'
-            ]];
-            codesData.forEach(item => {
-                if (item.deleted === true) return;
-                const status = item.sold ? 'مباع' : 'متوفر';
-                const paid = item.paid !== false ? 'تم السداد' : 'لم يتم السداد';
-                const price = Number(item.price) || 0;
-                const cost = item.cost !== undefined && item.cost !== null ? (Number(item.cost) || 0) : (Number(productsMap[item.product_name]) || 0);
-                const profit = item.sold ? price - cost : 0;
-                rows.push([
-                    item.product_name || '', item.code || '', item.duration || 'سنة', formatActivatedAt(item.activated_at),
-                    cost, price, profit, status, paid, item.customer_name || '', item.customer_phone || ''
-                ]);
-            });
-            const csv = '\uFEFF' + rows.map(row => row.map(csvEscape).join(',')).join('\r\n');
-            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-            const url = URL.createObjectURL(blob);
-            const link = document.createElement('a');
-            link.href = url;
-            link.download = `report_codes_${new Date().toISOString().slice(0,10)}.csv`;
-            document.body.appendChild(link);
-            link.click();
-            link.remove();
-            setTimeout(() => URL.revokeObjectURL(url), 1000);
-        }
-
-        async function backupData() {
-            try {
-                const backup = {
-                    version: 1,
-                    exportedAt: new Date().toISOString(),
-                    productsMap: { ...productsMap },
-                    products: codesData.map(item => ({
-                        id: item.id,
-                        data: Object.fromEntries(Object.entries(item).filter(([key]) => key !== 'id').map(([key, value]) => [key, timestampToBackupValue(value)]))
-                    }))
-                };
-                const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-                await downloadJson(`code-manager-backup_${stamp}.json`, backup);
-            } catch (err) {
-                console.error(err);
-                alert('تعذر إنشاء النسخة الاحتياطية');
-            }
-        }
-
-        async function handleRestoreFile(event) {
-            const input = event.target;
-            const file = input.files && input.files[0];
-            if (!file) return;
-            try {
-                const backup = JSON.parse(await file.text());
-                if (!backup || backup.version !== 1 || !Array.isArray(backup.products) || !backup.productsMap) throw new Error('invalid backup');
-                if (!confirm('تنبيه: الاستعادة ستستبدل الأكواد الحالية والمنتجات بالنسخة الاحتياطية.\n\nهل تريد المتابعة؟')) return;
-
-                const operations = [];
-                const currentSnapshot = await db.collection('products').get();
-                currentSnapshot.forEach(doc => operations.push({ type: 'delete', ref: doc.ref }));
-                backup.products.forEach(entry => {
-                    const data = {};
-                    Object.keys(entry.data || {}).forEach(key => { data[key] = backupValueToFirestore(entry.data[key]); });
-                    const finalRef = entry.id ? db.collection('products').doc(String(entry.id)) : db.collection('products').doc();
-                    operations.push({ type: 'set', ref: finalRef, data });
-                });
-                await commitInChunks(operations);
-                await db.collection('settings').doc('categories_v2').set({ map: backup.productsMap });
-                alert(`تمت استعادة النسخة الاحتياطية بنجاح (${backup.products.length} كود).`);
-            } catch (err) {
-                console.error(err);
-                alert('ملف النسخة الاحتياطية غير صالح أو تعذر استعادته');
-            } finally {
-                input.value = '';
-            }
-        }
-
-        async function copyCode(t) {
-            try { await navigator.clipboard.writeText(t); alert('تم النسخ'); }
-            catch (err) { console.error(err); alert('تعذر نسخ الكود، حاول مرة أخرى'); }
-        }
-        
-        function openAddModal(p) { 
-            if(p) {
-                document.getElementById('add-product').value = p;
-                onAddProductChange();
-            } else {
-                onAddProductChange();
-            }
-            document.getElementById('addModal').classList.add('active'); 
-        }
-        
-        function closeModal(m) { document.getElementById(m).classList.remove('active'); }
-        
-        function openEditModal(id) {
-            const item = codesData.find(c => c.id == id);
-            if (!item) return;
-            document.getElementById('edit-id').value = item.id;
-            document.getElementById('edit-existing-sold').value = item.sold ? 'true' : 'false';
-            document.getElementById('edit-activated-at').value = formatActivatedAt(item.activated_at);
-            document.getElementById('edit-product-type').value = item.product_name || Object.keys(productsMap)[0];
-            document.getElementById('edit-code-val').value = item.code;
-            document.getElementById('edit-cost').value = (item.cost !== undefined && item.cost !== null) ? item.cost : (productsMap[item.product_name] || 0);
-            document.getElementById('edit-status').value = item.sold ? 'true' : 'false';
-            document.getElementById('edit-paid').value = (item.paid !== false) ? 'true' : 'false';
-            document.getElementById('edit-duration').value = item.duration || 'شهري';
-            document.getElementById('edit-customer-name').value = item.customer_name || '';
-            document.getElementById('edit-customer-phone').value = item.customer_phone || '';
-            document.getElementById('edit-price').value = item.price || '';
-            
-            toggleCustomerFields();
-            onEditProductChange();
-            document.getElementById('editModal').classList.add('active');
-        }
-
-        function toggleCustomerFields() {
-            const status = document.getElementById('edit-status').value;
-            document.getElementById('customer-fields').style.display = (status === 'true') ? 'block' : 'none';
-        }
-    </script>
+  </div>
+</div>
+
+<div id="detailSheet" class="detail-sheet" onclick="if(event.target===this)closeDetailSheet()">
+  <div class="detail-panel">
+    <div class="detail-handle"></div>
+    <div id="detail-content"></div>
+  </div>
+</div>
+
+<input type="file" id="restore-file-input" accept="application/json,.json" class="hidden" onchange="handleRestoreFile(event)">
+
+<div class="modal" id="addModal">
+  <div class="modal-content">
+    <div class="modal-title-row"><div class="modal-title">إضافة أكواد جديدة</div><button class="icon-btn" onclick="closeModal('addModal')">×</button></div>
+    <div class="form-group"><label>المنتج / القسم</label><select id="add-product" onchange="onAddProductChange()"></select></div>
+    <div class="form-group"><label>التكلفة الافتراضية للكود</label><input type="number" id="add-cost" class="form-input" placeholder="التكلفة" min="0"></div>
+    <div class="form-group" id="add-duration-group"><label>مدة الاشتراك</label><select id="add-duration"><option value="شهري">شهري</option><option value="سنوي">سنوي</option></select></div>
+    <div class="form-group"><label>الأكواد (كود لكل سطر)</label><textarea id="add-codes-text" placeholder="CODE-1001&#10;CODE-1002"></textarea></div>
+    <div class="modal-actions"><button class="btn" onclick="saveBatchCodes()">حفظ</button><button class="btn btn-secondary" onclick="closeModal('addModal')">إلغاء</button></div>
+  </div>
+</div>
+
+<div class="modal" id="editModal">
+  <div class="modal-content">
+    <div class="modal-title-row"><div class="modal-title">تعديل / بيع الكود</div><button class="icon-btn" onclick="closeModal('editModal')">×</button></div>
+    <input type="hidden" id="edit-id"><input type="hidden" id="edit-existing-sold">
+    <div class="form-group"><label>المنتج / القسم</label><select id="edit-product-type" onchange="onEditProductChange()"></select></div>
+    <div class="form-group"><label>الكود</label><input type="text" id="edit-code-val" class="form-input"></div>
+    <div class="form-group"><label>التكلفة (ريال)</label><input type="number" id="edit-cost" class="form-input" min="0"></div>
+    <div class="form-group"><label>حالة الكود</label><select id="edit-status" onchange="toggleCustomerFields()"><option value="false">متوفر</option><option value="true">مباع</option></select></div>
+    <div class="form-group" id="edit-duration-group"><label>مدة الاشتراك</label><select id="edit-duration"><option value="شهري">شهري</option><option value="سنوي">سنوي</option></select></div>
+    <div id="customer-fields">
+      <div class="form-group"><label>اسم العميل</label><input type="text" id="edit-customer-name" class="form-input"></div>
+      <div class="form-group"><label>رقم الجوال</label><input type="tel" id="edit-customer-phone" class="form-input" placeholder="05xxxxxxxx"></div>
+      <div class="form-group"><label>سعر البيع (ريال)</label><input type="number" id="edit-price" class="form-input" min="0"></div>
+      <div class="form-group"><label>حالة السداد</label><select id="edit-paid"><option value="true">تم السداد</option><option value="false">لم يتم السداد</option></select></div>
+    </div>
+    <div class="modal-actions"><button class="btn" onclick="saveEditCode()">حفظ</button><button class="btn btn-secondary" onclick="closeModal('editModal')">إلغاء</button></div>
+  </div>
+</div>
+
+<div class="modal" id="manageProductsModal">
+  <div class="modal-content">
+    <div class="modal-title-row"><div class="modal-title">إدارة المنتجات</div><button class="icon-btn" onclick="closeModal('manageProductsModal')">×</button></div>
+    <div class="form-group"><label>إضافة منتج جديد</label><div style="display:grid;grid-template-columns:2fr 1fr;gap:7px"><input id="new-product-name" class="form-input" placeholder="اسم المنتج"><input id="new-product-cost" type="number" class="form-input" placeholder="التكلفة" min="0"></div></div>
+    <button class="btn" style="width:100%;margin-bottom:12px" onclick="addNewProduct()">+ إضافة المنتج</button>
+    <div id="products-list-manage"></div>
+  </div>
+</div>
+
+<div class="modal" id="trashModal">
+  <div class="modal-content">
+    <div class="modal-title-row"><div class="modal-title">سلة المهملات</div><button class="icon-btn" onclick="closeModal('trashModal')">×</button></div>
+    <p style="font-size:10px;color:var(--muted);margin-bottom:10px">يمكنك استرجاع الكود أو حذفه نهائيًا.</p>
+    <div id="trash-list"></div>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script>
+const firebaseConfig={
+  apiKey:"AIzaSyCncrKupuiVsR0jVWO6JA8zNQJWZajQkuw",
+  authDomain:"code-manager-ba3f8.firebaseapp.com",
+  projectId:"code-manager-ba3f8",
+  storageBucket:"code-manager-ba3f8.firebasestorage.app",
+  messagingSenderId:"820573873016",
+  appId:"1:820573873016:web:00da84d7ee8eb359c8de8d"
+};
+firebase.initializeApp(firebaseConfig);
+const auth=firebase.auth();
+const db=firebase.firestore();
+
+let productsMap={"متجر تطبيقات بلس":15,"أكواد GPS":25};
+let allCodesForStats=null;
+let allCodesLoading=null;
+let dashboardStats=null;
+let productStatsCache={};
+let productStatsPromises={};
+let expiryMigrationPromise=null;
+let currentProduct=null;
+let currentProductFilter='all';
+let currentPageSize=50;
+let currentPage=1;
+let pageCursorStack=[null];
+let currentLastCursor=null;
+let currentPageItems=[];
+let pageHasNext=false;
+let productPageRequestId=0;
+let unsubscribeProducts=null;
+
+function login(){
+  const email=document.getElementById('login-email').value.trim();
+  const password=document.getElementById('login-password').value;
+  if(!email||!password)return showToast('أدخل البريد وكلمة المرور');
+  auth.signInWithEmailAndPassword(email,password).catch(err=>showToast('تعذر تسجيل الدخول'));
+}
+function logout(){
+  if(unsubscribeProducts){unsubscribeProducts();unsubscribeProducts=null;}
+  auth.signOut();
+}
+auth.onAuthStateChanged(async user=>{
+  if(user){
+    document.getElementById('login-screen').classList.add('hidden');
+    document.getElementById('app-content').style.display='block';
+    startProductSettingsListener();
+    await refreshStats();
+    navigateHome();
+  }else{
+    if(unsubscribeProducts){unsubscribeProducts();unsubscribeProducts=null;}
+    allCodesForStats=null;allCodesLoading=null;dashboardStats=null;productStatsCache={};productStatsPromises={};
+    document.getElementById('login-screen').classList.remove('hidden');
+    document.getElementById('app-content').style.display='none';
+  }
+});
+
+function startProductSettingsListener(){
+  if(unsubscribeProducts)unsubscribeProducts();
+  unsubscribeProducts=db.collection('settings').doc('categories_v2').onSnapshot(doc=>{
+    if(doc.exists&&doc.data().map)productsMap=doc.data().map;
+    else db.collection('settings').doc('categories_v2').set({map:productsMap}).catch(console.error);
+    updateProductSelects();
+    renderProductList();
+    if(currentProduct)renderProductHero();
+  },err=>showToast('تعذر الاتصال بإعدادات المنتجات'));
+}
+
+async function refreshStats(){
+  try{
+    await ensureExpiryMigration();
+    dashboardStats=await loadDashboardAggregates();
+    renderDashboardStats();
+    await warmProductStats(Object.keys(productsMap));
+    renderProductList();
+  }catch(err){console.error(err);showToast('تعذر تحميل الإحصائيات')}
+}
+function getDateKey(d){return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`}
+function firestoreValue(value){
+  if(typeof value==='boolean')return {booleanValue:value};
+  if(typeof value==='number')return Number.isInteger(value)?{integerValue:String(value)}:{doubleValue:value};
+  if(value instanceof Date)return {timestampValue:value.toISOString()};
+  return {stringValue:String(value)};
+}
+function fieldFilter(field,op,value){return {fieldFilter:{field:{fieldPath:field},op,value:firestoreValue(value)}}}
+function andFilter(filters){return !filters.length?null:(filters.length===1?filters[0]:{compositeFilter:{op:'AND',filters}})}
+async function runAggregation(filters,aggregations){
+  const user=auth.currentUser;if(!user)throw new Error('unauthenticated');
+  const token=await user.getIdToken();
+  const structured={from:[{collectionId:'products'}]};const where=andFilter(filters);if(where)structured.where=where;
+  const body={structuredAggregationQuery:{structuredQuery:structured,aggregations:aggregations.map(a=>a.kind==='count'?{alias:a.alias,count:{}}:{alias:a.alias,sum:{field:{fieldPath:a.field}}})}};
+  const url=`https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/(default):runAggregationQuery?key=${encodeURIComponent(firebaseConfig.apiKey)}`;
+  const res=await fetch(url,{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify(body)});
+  if(!res.ok)throw new Error(`aggregation ${res.status}`);
+  const lines=(await res.text()).split('\n').filter(Boolean);
+  for(const line of lines){const obj=JSON.parse(line);const fields=obj.result?.aggregateFields;if(fields)return Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,Number(v.integerValue??v.doubleValue??0)]))}
+  return {};
+}
+async function aggregateCount(filters){const r=await runAggregation(filters,[{alias:'count',kind:'count'}]);return Number(r.count||0)}
+async function aggregateSum(filters,field){const r=await runAggregation(filters,[{alias:'sum',kind:'sum',field}]);return Number(r.sum||0)}
+async function loadDashboardAggregates(){
+  const active=[fieldFilter('deleted','EQUAL',false)],sold=[...active,fieldFilter('sold','EQUAL',true)],paid=[...sold,fieldFilter('paid','EQUAL',true)],unpaid=[...sold,fieldFilter('paid','EQUAL',false)];
+  const now=new Date(),start=new Date(now.getFullYear(),now.getMonth(),now.getDate()),end=new Date(start.getTime()+86400000);
+  const today=[...sold,fieldFilter('activated_at','GREATER_THAN_OR_EQUAL',start),fieldFilter('activated_at','LESS_THAN',end)],expired=[...sold,fieldFilter('expiresAt','LESS_THAN_OR_EQUAL',now)];
+  const [total,soldCount,revenue,cost,unpaidSum,todaySales,todayRevenue,expiredCount]=await Promise.all([aggregateCount(active),aggregateCount(sold),aggregateSum(paid,'price'),aggregateSum(paid,'cost'),aggregateSum(unpaid,'price'),aggregateCount(today),aggregateSum(today,'price'),aggregateCount(expired)]);
+  return {total,sold:soldCount,available:Math.max(0,total-soldCount),revenue,profit:revenue-cost,unpaid:unpaidSum,todaySales,todayRevenue,expired:expiredCount,updatedAt:Date.now()};
+}
+async function ensureExpiryMigration(){
+  if(expiryMigrationPromise)return expiryMigrationPromise;
+  expiryMigrationPromise=(async()=>{
+    const metaRef=db.collection('settings').doc('maintenance_v3'),meta=await metaRef.get();if(meta.exists&&meta.data().expiresAtMigrated===true)return;
+    let cursor=null;
+    while(true){let q=db.collection('products').where('sold','==',true).limit(400);if(cursor)q=q.startAfter(cursor);const snap=await q.get();if(!snap.docs.length)break;const batch=db.batch();let writes=0;snap.docs.forEach(doc=>{const item=doc.data();if(item.deleted===true)return;const start=getActivatedDate(item.activated_at);if(!start)return;const end=new Date(start.getTime());if(String(item.duration||'').includes('شهري'))end.setMonth(end.getMonth()+1);else end.setFullYear(end.getFullYear()+1);batch.update(doc.ref,{expiresAt:firebase.firestore.Timestamp.fromDate(end)});writes++});if(writes)await batch.commit();cursor=snap.docs[snap.docs.length-1];if(snap.docs.length<400)break}
+    await metaRef.set({expiresAtMigrated:true,updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});
+  })().catch(e=>{expiryMigrationPromise=null;throw e});
+  return expiryMigrationPromise;
+}
+async function ensureAllCodesLoaded(){if(Array.isArray(allCodesForStats))return allCodesForStats;if(allCodesLoading)return allCodesLoading;allCodesLoading=db.collection('products').get().then(s=>{allCodesForStats=s.docs.map(d=>({id:d.id,...d.data()}));return allCodesForStats}).catch(e=>{allCodesLoading=null;throw e});return allCodesLoading}
+function invalidateAllCodesCache(){allCodesForStats=null;allCodesLoading=null}
+async function getProductStats(name){
+  if(productStatsCache[name])return productStatsCache[name];if(productStatsPromises[name])return productStatsPromises[name];
+  productStatsPromises[name]=(async()=>{const active=[fieldFilter('deleted','EQUAL',false),fieldFilter('product_name','EQUAL',name)],sold=[...active,fieldFilter('sold','EQUAL',true)];const [total,soldCount]=await Promise.all([aggregateCount(active),aggregateCount(sold)]);const d={total,available:Math.max(0,total-soldCount),sold:soldCount};productStatsCache[name]=d;delete productStatsPromises[name];return d})().catch(e=>{delete productStatsPromises[name];console.warn('product stats',name,e);return {total:0,available:0,sold:0}});return productStatsPromises[name];
+}
+async function warmProductStats(names){await Promise.all([...new Set(names)].map(getProductStats))}
+function renderDashboardStats(){const s=dashboardStats||{total:0,sold:0,available:0,revenue:0,profit:0,unpaid:0,todaySales:0,todayRevenue:0,expired:0};document.getElementById('stat-total').textContent=formatNumber(s.total);document.getElementById('stat-sold').textContent=formatNumber(s.sold);document.getElementById('stat-available').textContent=formatNumber(s.available);document.getElementById('stat-revenue').textContent=`${formatNumber(s.revenue)} ر.س`;document.getElementById('stat-profit').textContent=`${formatNumber(s.profit)} ر.س`;document.getElementById('stat-expired').textContent=formatNumber(s.expired);document.getElementById('dashboard-updated').textContent=`${formatNumber(s.todaySales)} عملية اليوم`;renderInsights(s.unpaid||0,s.todaySales||0,s.todayRevenue||0,s.expired||0)}
+
+function renderInsights(unpaid,todaySales,todayRevenue,expired){
+  const box=document.getElementById('insights'); box.innerHTML='';
+  const notes=[];
+  if(todaySales)notes.push({title:'مبيعات اليوم',text:`تم تسجيل ${formatNumber(todaySales)} عملية بقيمة ${formatNumber(todayRevenue)} ر.س.`,tone:'var(--success)'});
+  else notes.push({title:'لا توجد مبيعات اليوم',text:'لم يتم تسجيل عملية بيع اليوم حتى الآن.',tone:'var(--info)'});
+  if(unpaid)notes.push({title:'مبالغ غير مسددة',text:`يوجد ${formatNumber(unpaid)} ر.س بحاجة إلى متابعة.`,tone:'var(--warning)'});
+  if(expired)notes.push({title:'أكواد منتهية',text:`لديك ${formatNumber(expired)} كودًا منتهيًا.`,tone:'var(--orange)'});
+  if(!notes.length)notes.push({title:'كل شيء هادئ',text:'لا توجد تنبيهات حالية.',tone:'var(--success)'});
+  notes.forEach(n=>{
+    const row=document.createElement('div');row.className='insight';
+    const icon=document.createElement('div');icon.className='insight-icon';icon.style.background=n.tone+'20';icon.style.color=n.tone;icon.textContent='•';
+    const content=document.createElement('div');content.className='insight-content';
+    const t=document.createElement('div');t.className='insight-title';t.textContent=n.title;
+    const tx=document.createElement('div');tx.className='insight-text';tx.textContent=n.text;
+    content.append(t,tx);row.append(icon,content);box.appendChild(row);
+  });
+}
+
+function navigateHome(){
+  showView('home');
+  setNav(0);
+  currentProduct=null;
+  window.scrollTo({top:0,behavior:'smooth'});
+  renderProductList();
+}
+function navigateProducts(){
+  showView('products');
+  setNav(1);
+  window.scrollTo({top:0,behavior:'smooth'});
+  renderProductList();
+}
+function navigateProduct(product){
+  currentProduct=product;
+  currentProductFilter='all';
+  currentPage=1;
+  currentPageSize=Number(document.getElementById('page-size').value)||50;
+  pageCursorStack=[null];
+  currentLastCursor=null;
+  pageHasNext=false;
+  productPageRequestId++;
+  setNav(-1);
+  showView('product');
+  renderProductHero();
+  loadProductPage();
+}
+function showView(name){
+  document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
+  document.getElementById(`view-${name}`).classList.add('active');
+  updateHeaderForView(name);
+}
+function updateHeaderForView(name){
+  const add=document.querySelector('.app-header .icon-btn.primary');
+  if(add)add.style.display=name==='product'?'none':'grid';
+}
+function setNav(index){
+  document.querySelectorAll('.nav-item').forEach((b,i)=>b.classList.toggle('active',i===index));
+}
+function focusGlobalSearch(){
+  setNav(2);
+  if(document.getElementById('view-product').classList.contains('active')) document.getElementById('code-search').focus();
+  else{navigateProducts();setTimeout(()=>document.getElementById('products-search').focus(),180);}
+}
+function openMoreSheet(){document.getElementById('moreSheet').classList.add('active')}
+function closeMoreSheet(){document.getElementById('moreSheet').classList.remove('active')}
+
+async function renderProductList(){
+  const q=((document.getElementById('products-search')?.value||document.getElementById('home-product-search')?.value)||'').trim().toLowerCase();
+  const targets=[document.getElementById('products-list'),document.getElementById('home-products')];targets.forEach(t=>{if(t)t.innerHTML='<div class="loading"><span class="spinner"></span>جارٍ تحميل المنتجات...</div>'});
+  const names=Object.keys(productsMap).filter(p=>p.toLowerCase().includes(q));document.getElementById('products-count-label').textContent=`${names.length} منتج`;
+  await warmProductStats(names);targets.forEach(t=>{if(t)t.innerHTML=''});
+  names.forEach(p=>{const s=productStatsCache[p]||{total:0,available:0,sold:0};document.getElementById('products-list')?.appendChild(createProductTile(p,s));document.getElementById('home-products')?.appendChild(createProductTile(p,s))});
+  if(!names.length){const empty=document.createElement('div');empty.className='empty-state';empty.textContent='لا توجد منتجات مطابقة.';document.getElementById('products-list')?.appendChild(empty.cloneNode(true));document.getElementById('home-products')?.appendChild(empty)}updateProductSearchClear();
+}
+function createProductTile(p,s){
+  const tile=document.createElement('div');tile.className='product-tile';tile.onclick=()=>navigateProduct(p);
+  const icon=document.createElement('div');icon.className='product-icon';icon.textContent='▣';
+  const body=document.createElement('div');body.className='product-body';
+  const name=document.createElement('div');name.className='product-name';name.textContent=p;
+  const meta=document.createElement('div');meta.className='product-meta';meta.textContent=`${formatNumber(s.total)} كود • ${formatNumber(s.available)} متوفر • ${formatNumber(s.sold)} مباع • تكلفة ${formatNumber(productsMap[p])} ر.س`;
+  body.append(name,meta);
+  const arrow=document.createElement('div');arrow.className='product-arrow';arrow.textContent='‹';
+  tile.append(icon,body,arrow); return tile;
+}
+function updateProductSearchClear(){
+  const a=document.getElementById('home-product-search'),b=document.getElementById('products-search');
+  if(a)document.getElementById('home-clear').style.display=a.value?'grid':'none';
+  if(b)document.getElementById('products-clear').style.display=b.value?'grid':'none';
+}
+function clearProductSearch(){document.getElementById('home-product-search').value='';renderProductList()}
+function clearProductsSearch(){document.getElementById('products-search').value='';renderProductList()}
+
+function renderProductHero(){
+  if(!currentProduct)return;
+  document.getElementById('product-view-name').textContent=currentProduct;
+  document.getElementById('product-view-meta').textContent=`تكلفة الكود: ${formatNumber(productsMap[currentProduct])} ر.س`;
+  document.getElementById('product-page-cost').textContent=`${formatNumber(productsMap[currentProduct])} ر.س`;
+  document.getElementById('product-page-number').textContent=String(currentPage);
+}
+
+async function loadProductPage(){
+  if(!currentProduct)return;const req=++productPageRequestId,loading=document.getElementById('product-loading'),list=document.getElementById('product-code-list');loading.classList.remove('hidden');list.innerHTML='';document.getElementById('product-search-note').classList.add('hidden');
+  try{let query=db.collection('products').where('product_name','==',currentProduct);if(currentProductFilter==='available')query=query.where('sold','==',false);else if(currentProductFilter==='sold')query=query.where('sold','==',true);else if(currentProductFilter==='unpaid')query=query.where('sold','==',true).where('paid','==',false);else if(currentProductFilter==='expired')query=query.where('sold','==',true).where('expiresAt','<=',firebase.firestore.Timestamp.now());const cursor=pageCursorStack[currentPage-1];if(cursor)query=query.startAfter(cursor);const snap=await query.limit(currentPageSize).get();if(req!==productPageRequestId)return;currentPageItems=snap.docs.map(d=>({id:d.id,...d.data()})).filter(x=>x.deleted!==true);currentLastCursor=snap.docs.length?snap.docs[snap.docs.length-1]:null;pageHasNext=snap.docs.length===currentPageSize;document.getElementById('product-page-visible').textContent=formatNumber(currentPageItems.length);document.getElementById('page-label').textContent=`الصفحة ${currentPage}`;document.getElementById('product-page-number').textContent=String(currentPage);document.getElementById('prev-page').disabled=currentPage<=1;document.getElementById('next-page').disabled=!pageHasNext;renderCurrentCodePage()}catch(e){console.error(e);showToast(String(e.message||'').toLowerCase().includes('index')?'هذا الفلتر يحتاج Index في Firebase Console':'تعذر تحميل أكواد المنتج')}finally{loading.classList.add('hidden')}}
+function renderCurrentCodePage(){const list=document.getElementById('product-code-list');list.innerHTML='';const q=(document.getElementById('code-search').value||'').trim().toLowerCase();let items=currentPageItems.slice();if(q)items=items.filter(item=>[item.code,item.customer_name,item.customer_phone].map(v=>String(v||'').toLowerCase()).join(' ').includes(q));if(!items.length){const note=document.getElementById('product-search-note');note.textContent=q?'لا توجد نتيجة داخل الصفحة الحالية. استخدم البحث الشامل للبحث في المنتج كاملًا.':'لا توجد أكواد في هذه الصفحة.';note.classList.remove('hidden');return}items.forEach(item=>list.appendChild(createCodeRow(item)))}
+function createCodeRow(item){const row=document.createElement('div');row.className='code-row';row.onclick=e=>{if(e.target.closest('button'))return;openDetailSheet(item)};const top=document.createElement('div');top.className='code-row-top';const main=document.createElement('div');main.className='row-main';const code=document.createElement('div');code.className='row-code';code.textContent=item.code||'—';const sub=document.createElement('div');sub.className='row-sub';sub.textContent=item.sold===true?(item.customer_name||item.customer_phone||'مباع'):'متوفر';main.append(code,sub);const copy=document.createElement('button');copy.className='icon-btn';copy.style.width='38px';copy.style.height='38px';copy.textContent='⧉';copy.onclick=()=>copyCode(item.code);top.append(main,copy);row.appendChild(top);const badges=document.createElement('div');badges.className='row-badges';badges.appendChild(makeBadge(item.sold?'مباع':'متوفر',item.sold?'badge-sold':'badge-available'));if(item.sold)badges.appendChild(makeBadge(item.paid!==false?'تم السداد':'غير مسدد',item.paid!==false?'badge-paid':'badge-unpaid'));badges.appendChild(makeBadge(item.product_name==='متجر تطبيقات بلس'?'سنة':(item.duration||'سنة'),'badge-duration'));if(isCodeExpired(item))badges.appendChild(makeBadge('منتهي','badge-expired'));row.appendChild(badges);return row}
+function makeBadge(text,cls){const b=document.createElement('span');b.className=`badge ${cls}`;b.textContent=text;return b}
+function applyProductPageSearch(){updateCodeSearchClear();renderCurrentCodePage()}function clearCodeSearch(){document.getElementById('code-search').value='';updateCodeSearchClear();document.getElementById('product-search-note').classList.add('hidden');renderCurrentCodePage()}function updateCodeSearchClear(){document.getElementById('code-search-clear').style.display=document.getElementById('code-search').value?'grid':'none'}
+function setProductFilter(filter,btn){currentProductFilter=filter;document.querySelectorAll('#product-filters .filter-chip').forEach(b=>b.classList.remove('active'));btn.classList.add('active');currentPage=1;pageCursorStack=[null];loadProductPage()}function changePageSize(){currentPageSize=Number(document.getElementById('page-size').value)||50;currentPage=1;pageCursorStack=[null];loadProductPage()}function goNextPage(){if(!pageHasNext||!currentLastCursor)return;pageCursorStack.push(currentLastCursor);currentPage++;loadProductPage();window.scrollTo({top:0,behavior:'smooth'})}function goPrevPage(){if(currentPage<=1)return;pageCursorStack.pop();currentPage--;loadProductPage();window.scrollTo({top:0,behavior:'smooth'})}
+async function runExactProductSearch(){const q=String(document.getElementById('code-search').value||'').trim();if(!q||!currentProduct)return showToast('اكتب قيمة البحث أولًا');const note=document.getElementById('product-search-note');note.classList.add('hidden');document.getElementById('product-loading').classList.remove('hidden');try{const queries=[db.collection('products').where('product_name','==',currentProduct).where('code','==',q).limit(20).get(),db.collection('products').where('product_name','==',currentProduct).where('customer_phone','==',q).limit(20).get(),db.collection('products').where('product_name','==',currentProduct).where('customer_name','==',q).limit(20).get()];const results=await Promise.allSettled(queries),found=new Map();results.forEach(r=>{if(r.status==='fulfilled')r.value.docs.forEach(d=>{const item={id:d.id,...d.data()};if(item.deleted!==true)found.set(d.id,item)})});if(!found.size){note.textContent='لم يتم العثور على تطابق كامل في هذا المنتج.';note.classList.remove('hidden');return}const list=document.getElementById('product-code-list');list.innerHTML='';[...found.values()].forEach(item=>list.appendChild(createCodeRow(item)));document.getElementById('product-page-visible').textContent=formatNumber(found.size);document.getElementById('page-label').textContent='نتيجة البحث';document.getElementById('prev-page').disabled=true;document.getElementById('next-page').disabled=true}catch(e){console.error(e);showToast('تعذر تنفيذ البحث الشامل')}finally{document.getElementById('product-loading').classList.add('hidden')}}
+
+function openDetailSheet(item){
+  const box=document.getElementById('detail-content');box.innerHTML='';
+  const title=document.createElement('div');title.className='detail-code';title.textContent=item.code||'—';
+  const meta=document.createElement('div');meta.style.cssText='color:var(--muted);font-size:10px;margin-top:4px';meta.textContent=item.product_name||'';
+  box.append(title,meta);
+  const grid=document.createElement('div');grid.className='detail-grid';
+  const details=[
+    ['الحالة',item.sold?'مباع':'متوفر'],
+    ['السداد',item.sold?(item.paid!==false?'تم السداد':'غير مسدد'):'—'],
+    ['العميل',item.customer_name||'—'],
+    ['الجوال',item.customer_phone||'—'],
+    ['سعر البيع',item.sold?`${formatNumber(item.price)} ر.س`:'—'],
+    ['التكلفة',`${formatNumber(item.cost!=null?item.cost:productsMap[item.product_name])} ر.س`],
+    ['المدة',item.duration||'سنة'],
+    ['التفعيل',formatActivatedAt(item.activated_at)||'—']
+  ];
+  details.forEach(([l,v])=>{const d=document.createElement('div');d.className='detail-box';const a=document.createElement('div');a.className='label';a.textContent=l;const b=document.createElement('div');b.className='value';b.textContent=v;d.append(a,b);grid.appendChild(d)});
+  box.appendChild(grid);
+  const actions=document.createElement('div');actions.className='detail-actions';
+  const copy=document.createElement('button');copy.className='btn';copy.textContent='نسخ الكود';copy.onclick=()=>copyCode(item.code);
+  const edit=document.createElement('button');edit.className='btn btn-secondary';edit.textContent='تعديل / بيع';edit.onclick=()=>{closeDetailSheet();openEditModal(item.id)};
+  const del=document.createElement('button');del.className='btn btn-danger';del.textContent='حذف';del.onclick=()=>{closeDetailSheet();moveToTrash(item.id)};
+  actions.append(copy,edit,del);box.appendChild(actions);
+  if(item.sold&&item.customer_phone){
+    const wa=document.createElement('button');wa.className='btn btn-success';wa.style.width='100%';wa.style.marginTop='8px';wa.textContent='إرسال الكود عبر واتساب';wa.onclick=()=>sendWhatsappMessage(item.customer_phone,item.product_name,item.code);box.appendChild(wa);
+  }
+  document.getElementById('detailSheet').classList.add('active');
+}
+function closeDetailSheet(){document.getElementById('detailSheet').classList.remove('active')}
+
+function onAddProductChange(){
+  const p=document.getElementById('add-product').value;
+  if(p&&productsMap[p]!==undefined)document.getElementById('add-cost').value=productsMap[p];
+  document.getElementById('add-duration-group').style.display=p==='أكواد GPS'?'block':'none';
+}
+function onEditProductChange(){
+  const p=document.getElementById('edit-product-type').value;
+  document.getElementById('edit-duration-group').style.display=p==='أكواد GPS'?'block':'none';
+}
+async function saveBatchCodes(){const product=document.getElementById('add-product').value,costRaw=document.getElementById('add-cost').value,cost=costRaw===''?0:Number(costRaw),duration=product==='أكواد GPS'?document.getElementById('add-duration').value:'سنة',lines=document.getElementById('add-codes-text').value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);if(!lines.length)return showToast('أدخل كودًا واحدًا على الأقل');if(!Number.isFinite(cost)||cost<0)return showToast('التكلفة غير صحيحة');try{const all=await ensureAllCodesLoaded(),existing=new Set(all.filter(x=>x.deleted!==true).map(x=>normalizeCodeForCompare(x.code))),seen=new Set(),unique=[];for(const line of lines){const k=normalizeCodeForCompare(line);if(!seen.has(k)){seen.add(k);if(!existing.has(k))unique.push(line)}}if(!unique.length)return showToast('كل الأكواد مكررة أو موجودة');for(let i=0;i<unique.length;i+=400){const batch=db.batch();unique.slice(i,i+400).forEach(code=>{const ref=db.collection('products').doc();batch.set(ref,{product_name:product,code,cost,duration,sold:false,paid:true,price:0,activated_at:'',deleted:false,createdAt:firebase.firestore.FieldValue.serverTimestamp()})});await batch.commit()}invalidateAllCodesCache();productStatsCache={};document.getElementById('add-codes-text').value='';closeModal('addModal');showToast(`تمت إضافة ${unique.length} كود`);await refreshStats();if(currentProduct===product)loadProductPage()}catch(e){console.error(e);showToast('تعذر حفظ الأكواد')}}
+
+async function saveEditCode(){const id=document.getElementById('edit-id').value,product=document.getElementById('edit-product-type').value,code=document.getElementById('edit-code-val').value.trim(),cost=Number(document.getElementById('edit-cost').value),sold=document.getElementById('edit-status').value==='true',oldSold=document.getElementById('edit-existing-sold').value==='true';const current=currentPageItems.find(x=>x.id===id)||(await ensureAllCodesLoaded()).find(x=>x.id===id);if(!current)return showToast('الكود غير موجود');if(!code||!Number.isFinite(cost)||cost<0)return showToast('تحقق من الكود والتكلفة');const all=await ensureAllCodesLoaded();if(all.find(x=>x.id!==id&&x.deleted!==true&&normalizeCodeForCompare(x.code)===normalizeCodeForCompare(code)))return showToast('هذا الكود موجود مسبقًا');let name='',phone='',price=0,paid=true,duration=product==='متجر تطبيقات بلس'?'سنة':document.getElementById('edit-duration').value,activatedAt=current.activated_at||'';if(sold){name=document.getElementById('edit-customer-name').value.trim();phone=document.getElementById('edit-customer-phone').value.trim();price=Number(document.getElementById('edit-price').value||0);paid=document.getElementById('edit-paid').value==='true';if(!Number.isFinite(price)||price<0)return showToast('سعر البيع غير صحيح');if(!name&&!phone)return showToast('أدخل اسم العميل أو الجوال');if(!oldSold)activatedAt=firebase.firestore.Timestamp.now()}else activatedAt='';const update={product_name:product,code,cost,sold,paid,customer_name:name,customer_phone:phone,price,duration,activated_at:activatedAt};if(sold){const d=getActivatedDate(activatedAt);if(d){const end=new Date(d.getTime());if(duration.includes('شهري'))end.setMonth(end.getMonth()+1);else end.setFullYear(end.getFullYear()+1);update.expiresAt=firebase.firestore.Timestamp.fromDate(end)}}else update.expiresAt=firebase.firestore.FieldValue.delete();try{await db.collection('products').doc(id).update(update);invalidateAllCodesCache();productStatsCache={};closeModal('editModal');closeDetailSheet();showToast(sold?'تم حفظ عملية البيع':'تم إرجاع الكود للمخزون');await refreshStats();if(currentProduct)loadProductPage()}catch(e){console.error(e);showToast('تعذر حفظ التعديلات')}}
+
+function openAddModal(product){
+  if(product){document.getElementById('add-product').value=product;onAddProductChange()}else onAddProductChange();
+  document.getElementById('addModal').classList.add('active');
+}
+function openEditModal(id){
+  const item=currentPageItems.find(x=>x.id===id)||(Array.isArray(allCodesForStats)?allCodesForStats.find(x=>x.id===id):null);if(!item)return;
+  document.getElementById('edit-id').value=item.id;document.getElementById('edit-existing-sold').value=item.sold?'true':'false';
+  document.getElementById('edit-product-type').value=item.product_name||Object.keys(productsMap)[0];
+  document.getElementById('edit-code-val').value=item.code||'';document.getElementById('edit-cost').value=item.cost??productsMap[item.product_name]??0;
+  document.getElementById('edit-status').value=item.sold?'true':'false';document.getElementById('edit-paid').value=item.paid!==false?'true':'false';
+  document.getElementById('edit-duration').value=item.duration||'شهري';document.getElementById('edit-customer-name').value=item.customer_name||'';document.getElementById('edit-customer-phone').value=item.customer_phone||'';document.getElementById('edit-price').value=item.price||'';
+  toggleCustomerFields();onEditProductChange();document.getElementById('editModal').classList.add('active');
+}
+function toggleCustomerFields(){document.getElementById('customer-fields').style.display=document.getElementById('edit-status').value==='true'?'block':'none'}
+function closeModal(id){document.getElementById(id).classList.remove('active')}
+
+async function moveToTrash(id){if(!confirm('هل أنت متأكد من نقل هذا الكود إلى سلة المهملات؟'))return;try{const item=currentPageItems.find(x=>x.id===id)||(await ensureAllCodesLoaded()).find(x=>x.id===id);if(!item)return showToast('الكود غير موجود');await db.collection('products').doc(id).update({deleted:true});invalidateAllCodesCache();productStatsCache={};showToast('تم نقل الكود للسلة');await refreshStats();if(currentProduct)loadProductPage()}catch(e){console.error(e);showToast('تعذر نقل الكود')}}
+async function restoreCode(id){const all=await ensureAllCodesLoaded(),item=all.find(x=>x.id===id);if(!item)return;if(all.find(x=>x.id!==id&&x.deleted!==true&&normalizeCodeForCompare(x.code)===normalizeCodeForCompare(item.code)))return showToast('لا يمكن الاسترجاع: الكود موجود بالفعل');try{await db.collection('products').doc(id).update({deleted:false});invalidateAllCodesCache();productStatsCache={};showToast('تم الاسترجاع');closeModal('trashModal');await refreshStats()}catch(e){console.error(e);showToast('تعذر الاسترجاع')}}
+async function permanentDelete(id){if(!confirm('تحذير: سيتم حذف الكود نهائيًا ولن يمكنك استرجاعه. هل أنت متأكد؟'))return;try{await db.collection('products').doc(id).delete();invalidateAllCodesCache();productStatsCache={};showToast('تم الحذف نهائيًا');await openTrashModal();await refreshStats()}catch(e){console.error(e);showToast('تعذر الحذف')}}
+function openManageProductsModal(){
+  const list=document.getElementById('products-list-manage');list.innerHTML='';
+  Object.keys(productsMap).forEach(p=>{
+    const row=document.createElement('div');row.className='manage-prod-item';
+    const left=document.createElement('div');const name=document.createElement('strong');name.textContent=p;const cost=document.createElement('div');cost.style.cssText='font-size:9px;color:var(--muted);margin-top:3px';cost.textContent=`التكلفة: ${formatNumber(productsMap[p])} ر.س`;left.append(name,cost);
+    const right=document.createElement('div');right.style.cssText='display:flex;gap:5px';const e=document.createElement('button');e.className='btn btn-secondary';e.textContent='تعديل';e.onclick=()=>editProductCost(p);const d=document.createElement('button');d.className='btn btn-danger';d.textContent='حذف';d.onclick=()=>removeProductCategory(p);right.append(e,d);row.append(left,right);list.appendChild(row);
+  });
+  document.getElementById('manageProductsModal').classList.add('active');
+}
+async function editProductCost(name){
+  const v=prompt(`أدخل التكلفة الجديدة لـ ${name}:`,productsMap[name]);if(v===null)return;const cost=Number(v);if(!Number.isFinite(cost)||cost<0)return showToast('التكلفة غير صحيحة');
+  try{productsMap[name]=cost;await db.collection('settings').doc('categories_v2').set({map:productsMap});openManageProductsModal()}catch(e){console.error(e);showToast('تعذر تحديث التكلفة')}
+}
+async function addNewProduct(){
+  const name=document.getElementById('new-product-name').value.trim();const cost=Number(document.getElementById('new-product-cost').value||0);
+  if(!name)return showToast('اكتب اسم المنتج');if(!Number.isFinite(cost)||cost<0)return showToast('التكلفة غير صحيحة');if(productsMap[name]!==undefined)return showToast('المنتج موجود مسبقًا');
+  try{productsMap[name]=cost;await db.collection('settings').doc('categories_v2').set({map:productsMap});document.getElementById('new-product-name').value='';document.getElementById('new-product-cost').value='';openManageProductsModal();renderProductList()}catch(e){console.error(e);showToast('تعذر إضافة المنتج')}
+}
+async function removeProductCategory(name){
+  const all=await ensureAllCodesLoaded();const hasCodes=all.some(x=>x.product_name===name);
+  if(hasCodes)return showToast('لا يمكن حذف المنتج لأنه مرتبط بأكواد');
+  if(!confirm(`هل أنت متأكد من حذف ${name}؟`))return;
+  const map={...productsMap};delete map[name];
+  try{await db.collection('settings').doc('categories_v2').set({map});showToast('تم حذف المنتج')}catch(e){console.error(e);showToast('تعذر حذف المنتج')}
+}
+
+function formatWhatsappUrl(phone){let c=String(phone||'').replace(/\D/g,'');if(c.startsWith('05'))c='966'+c.slice(1);else if(c.startsWith('5'))c='966'+c;return c?`https://wa.me/${c}`:''}
+function sendWhatsappMessage(phone,product,code){
+  const url=formatWhatsappUrl(phone);if(!url)return showToast('رقم الجوال غير صحيح');
+  let text=`🌟 أهلاً بك عزيزي!\n\nشكراً لتعاملك معنا 💙\n\n🔑 كود التفعيل: *${code}*`;
+  if(product==='متجر تطبيقات بلس')text=`🌟 أهلاً بك عزيزي!\n\nشكراً لتعاملك معنا 💙\n\n📱 اشتراك متجر تطبيقات بلس سنة\n🔑 كود الاشتراك: *${code}*\n🌐 رابط المتجر: plsko.com`;
+  else if(product==='أكواد GPS')text=`🌟 أهلاً بك عزيزي!\n\n🔑 كود تفعيل تغيير الموقع (GPS): *${code}*\n\nنتمنى لك تجربة ممتعة! ✨`;
+  window.open(`${url}?text=${encodeURIComponent(text)}`,'_blank');
+}
+
+function csvEscape(value){let t=String(value??'');if(/^[=+\-@]/.test(t))t="'"+t;return `"${t.replace(/"/g,'""')}"`}
+async function exportToCSV(){
+  const all=await ensureAllCodesLoaded();
+  const rows=[['المنتج','الكود','المدة','تاريخ التفعيل','التكلفة','سعر البيع','الربح','الحالة','حالة السداد','العميل','الجوال']];
+  all.forEach(item=>{if(item.deleted)return;const price=Number(item.price)||0,cost=item.cost!=null?Number(item.cost)||0:Number(productsMap[item.product_name])||0;rows.push([item.product_name||'',item.code||'',item.duration||'سنة',formatActivatedAt(item.activated_at),cost,price,item.sold?price-cost:0,item.sold?'مباع':'متوفر',item.paid!==false?'تم السداد':'لم يتم السداد',item.customer_name||'',item.customer_phone||''])});
+  const csv='\uFEFF'+rows.map(r=>r.map(csvEscape).join(',')).join('\r\n');const blob=new Blob([csv],{type:'text/csv;charset=utf-8;'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`report_codes_${new Date().toISOString().slice(0,10)}.csv`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);showToast('تم تصدير التقرير');
+}
+function timestampToBackupValue(v){return v&&typeof v.toMillis==='function'?{__type:'timestamp',value:v.toMillis()}:v}
+function backupValueToFirestore(v){return v&&v.__type==='timestamp'&&typeof v.value==='number'?firebase.firestore.Timestamp.fromMillis(v.value):v}
+async function downloadJson(filename,data){const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json;charset=utf-8'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=filename;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)}
+async function backupData(){
+  try{
+    const all=await ensureAllCodesLoaded();
+    const backup={version:2,exportedAt:new Date().toISOString(),productsMap:{...productsMap},products:all.map(item=>({id:item.id,data:Object.fromEntries(Object.entries(item).filter(([k])=>k!=='id').map(([k,v])=>[k,timestampToBackupValue(v)]))}))};
+    await downloadJson(`code-manager-backup_${new Date().toISOString().replace(/[:.]/g,'-')}.json`,backup);showToast('تم إنشاء النسخة الاحتياطية');
+  }catch(e){console.error(e);showToast('تعذر إنشاء النسخة الاحتياطية')}
+}
+async function handleRestoreFile(event){
+  const input=event.target,file=input.files?.[0];if(!file)return;
+  try{
+    const backup=JSON.parse(await file.text());if(!backup||!Array.isArray(backup.products)||!backup.productsMap)throw new Error('invalid backup');
+    if(!confirm('سيتم استبدال بيانات الأكواد والمنتجات بالنسخة الاحتياطية. هل تريد المتابعة؟'))return;
+    const current=await db.collection('products').get();const keep=new Set();const writes=[];
+    for(const entry of backup.products){const ref=entry.id?db.collection('products').doc(String(entry.id)):db.collection('products').doc();keep.add(ref.id);const data={};Object.keys(entry.data||{}).forEach(k=>data[k]=backupValueToFirestore(entry.data[k]));writes.push({ref,data})}
+    for(let i=0;i<writes.length;i+=400){const batch=db.batch();writes.slice(i,i+400).forEach(x=>batch.set(x.ref,x.data));await batch.commit()}
+    const dels=[];current.forEach(d=>{if(!keep.has(d.id))dels.push(d.ref)});
+    for(let i=0;i<dels.length;i+=400){const batch=db.batch();dels.slice(i,i+400).forEach(ref=>batch.delete(ref));await batch.commit()}
+    await db.collection('settings').doc('categories_v2').set({map:backup.productsMap});invalidateAllCodesCache();productStatsCache={};showToast('تمت استعادة النسخة بنجاح');await refreshStats();if(currentProduct)loadProductPage();
+  }catch(e){console.error(e);showToast('ملف النسخة الاحتياطية غير صالح أو تعذر استعادته')}finally{input.value=''}
+}
+async function copyCode(code){try{await navigator.clipboard.writeText(code);showToast('تم نسخ الكود')}catch(e){console.error(e);showToast('تعذر النسخ من المتصفح')}}
+
+function showToast(message){const t=document.getElementById('toast');t.textContent=message;t.classList.add('show');clearTimeout(showToast._timer);showToast._timer=setTimeout(()=>t.classList.remove('show'),1800)}
+</script>
 </body>
 </html>
