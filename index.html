@@ -174,7 +174,7 @@ textarea{resize:vertical;min-height:90px;font-family:ui-monospace,SFMono-Regular
 
     <section id="view-product" class="page">
       <div class="back-row">
-        <button class="back-btn" onclick="navigateProducts()">→ المنتجات</button>
+        <button class="back-btn" onclick="goBack()">→ رجوع</button>
         <button class="icon-btn" aria-label="إضافة كود" onclick="openAddModal(currentProduct)">+</button>
       </div>
       <div class="product-hero">
@@ -726,6 +726,16 @@ function renderInsights(unpaid,todaySales,todayRevenue,expired){
 }
 
 // ============ التنقل ============
+// سجل التنقل الفعلي: نسجّل الصفحة التي جاء منها المستخدم عند كل تبديل عرض،
+// حتى يعيد زر الرجوع المستخدم إلى آخر صفحة دخل منها فعلًا بدل قسم ثابت.
+let navHistory=[];
+let restoringBack=false;
+
+function currentViewName(){
+  const active=document.querySelector('.page.active');
+  return active?active.id.replace('view-',''):null;
+}
+
 function navigateHome(){
   showView('home');setNav(0);currentProduct=null;
   window.scrollTo({top:0,behavior:'smooth'});
@@ -747,9 +757,23 @@ function navigateProduct(product){
 }
 
 function showView(name){
+  if(!restoringBack){
+    const cur=currentViewName();
+    if(cur&&cur!==name)navHistory.push(cur);
+  }
   document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
   document.getElementById(`view-${name}`).classList.add('active');
   updateHeaderForView(name);
+}
+
+// زر الرجوع: يعيد المستخدم إلى آخر صفحة جاء منها فعليًا.
+function goBack(){
+  const prev=navHistory.pop()||'home';
+  restoringBack=true;
+  try{
+    if(prev==='products')navigateProducts();
+    else navigateHome();
+  }finally{restoringBack=false}
 }
 
 function updateHeaderForView(name){
