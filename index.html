@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
-<head>
+<head><script type="application/json" data-od-external-dependencies>["https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js","https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js","https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"]</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover">
 <meta name="theme-color" content="#070b14">
@@ -318,6 +318,7 @@ const auth=firebase.auth();
 const db=firebase.firestore();
 
 let productsMap={"متجر تطبيقات بلس":15,"أكواد GPS":25};
+let productListRenderId=0;
 let allCodesForStats=null;
 let allCodesLoading=null;
 let dashboardStats=null;
@@ -336,6 +337,29 @@ let productPageRequestId=0;
 let unsubscribeProducts=null;
 
 // ============ دوال مساعدة ============
+function requireAuthenticatedUser(){
+  const user=auth.currentUser;
+  if(!user)throw new Error('unauthenticated');
+  return user;
+}
+
+function currentOwnerId(){return requireAuthenticatedUser().uid}
+
+function ownedProducts(){return db.collection('products').where('ownerId','==',currentOwnerId())}
+
+function userSettingsRef(ownerId=currentOwnerId()){
+  return db.collection('users').doc(ownerId).collection('settings').doc('categories_v2');
+}
+
+function userMaintenanceRef(ownerId=currentOwnerId()){
+  return db.collection('users').doc(ownerId).collection('settings').doc('maintenance_v3');
+}
+
+function requireOwnedCode(item){
+  if(!item||item.ownerId!==currentOwnerId())throw new Error('not-authorized');
+  return item;
+}
+
 function formatNumber(n){
   n = Number(n) || 0;
   return n.toLocaleString('ar-SA');
@@ -343,6 +367,23 @@ function formatNumber(n){
 
 function normalizeCodeForCompare(code){
   return String(code || '').trim().toLowerCase();
+}
+
+// V3 stores categories in settings/categories_v2.  Older backups used a
+// different key and older code rows used a different product field, so keep
+// those records visible instead of silently treating the inventory as empty.
+function normalizeProductsMap(rawMap){
+  if(!rawMap || typeof rawMap!=='object' || Array.isArray(rawMap)) return {};
+  return Object.entries(rawMap).reduce((map,[rawName,rawCost])=>{
+    const name=String(rawName||'').trim();
+    const cost=Number(rawCost);
+    if(name) map[name]=Number.isFinite(cost)&&cost>=0?cost:0;
+    return map;
+  },{});
+}
+
+function getProductName(item){
+  return String(item?.product_name || item?.product || item?.productType || item?.category || '').trim();
 }
 
 function getActivatedDate(v){
@@ -446,19 +487,77 @@ auth.onAuthStateChanged(async user=>{
 // ============ إعدادات المنتجات ============
 function startProductSettingsListener(){
   if(unsubscribeProducts)unsubscribeProducts();
-  unsubscribeProducts=db.collection('settings').doc('categories_v2').onSnapshot(doc=>{
-    if(doc.exists&&doc.data().map)productsMap=doc.data().map;
-    else db.collection('settings').doc('categories_v2').set({map:productsMap}).catch(console.error);
+  const ownerId=currentOwnerId();
+  const settingsRef=userSettingsRef(ownerId);
+  const refreshProductViews=()=>{
     updateProductSelects();
     renderProductList();
     if(currentProduct)renderProductHero();
+    synchronizeProductsFromInventory();
+  };
+  unsubscribeProducts=settingsRef.onSnapshot(doc=>{
+    const data=doc.exists?(doc.data()||{}):{};
+    // Keep the V3 map canonical, while accepting the field names produced by
+    // earlier versions and backup files.
+    const storedMap=normalizeProductsMap(data.map || data.productsMap || data.categories || data.products);
+    if(Object.keys(storedMap).length){
+      productsMap=storedMap;
+      refreshProductViews();
+    }else{
+      // Pre-multi-user installs stored categories in a shared settings doc.
+      // Pull it forward once so the products section is not left empty.
+      loadLegacyProductSettings().then(legacyMap=>{
+        if(legacyMap&&Object.keys(legacyMap).length){
+          productsMap=legacyMap;
+          settingsRef.set({ownerId,map:legacyMap},{merge:true}).catch(console.error);
+        }else{
+          settingsRef.set({ownerId,map:productsMap},{merge:true}).catch(console.error);
+        }
+        refreshProductViews();
+      }).catch(()=>{
+        settingsRef.set({ownerId,map:productsMap},{merge:true}).catch(console.error);
+        refreshProductViews();
+      });
+    }
   },err=>showToast('تعذر الاتصال بإعدادات المنتجات'));
+}
+
+async function loadLegacyProductSettings(){
+  try{
+    const legacySnap=await db.collection('settings').doc('categories_v2').get();
+    if(!legacySnap.exists)return {};
+    return normalizeProductsMap(legacySnap.data().map || legacySnap.data());
+  }catch(error){
+    console.warn('Unable to load legacy product categories',error);
+    return {};
+  }
+}
+
+async function synchronizeProductsFromInventory(){
+  try{
+    const ownerId=currentOwnerId();
+    const rows=await ensureAllCodesLoaded();
+    const missing=[...new Set(rows.map(getProductName).filter(Boolean))].filter(name=>!(name in productsMap));
+    if(!missing.length)return;
+    const nextMap={...productsMap};
+    missing.forEach(name=>{nextMap[name]=0});
+    productsMap=nextMap;
+    updateProductSelects();
+    renderProductList();
+    await userSettingsRef(ownerId).set({ownerId,map:nextMap},{merge:true});
+  }catch(error){
+    // A settings or inventory read must never prevent the already-known
+    // product cards from rendering.
+    console.warn('Unable to synchronize product categories',error);
+  }
 }
 
 // ============ الإحصائيات ============
 async function refreshStats(){
   try{
-    await ensureExpiryMigration();
+    // Statistics and product pages intentionally read the same inventory
+    // snapshot. Expiry migration is best-effort and must not block totals.
+    ensureExpiryMigration().catch(error=>console.warn('expiry migration',error));
     dashboardStats=await loadDashboardAggregates();
     renderDashboardStats();
     await warmProductStats(Object.keys(productsMap));
@@ -479,9 +578,9 @@ function fieldFilter(field,op,value){return {fieldFilter:{field:{fieldPath:field
 function andFilter(filters){return !filters.length?null:(filters.length===1?filters[0]:{compositeFilter:{op:'AND',filters}})}
 
 async function runAggregation(filters,aggregations){
-  const user=auth.currentUser;if(!user)throw new Error('unauthenticated');
+  const user=requireAuthenticatedUser();
   const token=await user.getIdToken();
-  const structured={from:[{collectionId:'products'}]};const where=andFilter(filters);if(where)structured.where=where;
+  const structured={from:[{collectionId:'products'}]};const where=andFilter([fieldFilter('ownerId','EQUAL',user.uid),...filters]);if(where)structured.where=where;
   const body={structuredAggregationQuery:{structuredQuery:structured,aggregations:aggregations.map(a=>a.kind==='count'?{alias:a.alias,count:{}}:{alias:a.alias,sum:{field:{fieldPath:a.field}}})}};
   const url=`https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/(default):runAggregationQuery?key=${encodeURIComponent(firebaseConfig.apiKey)}`;
   const res=await fetch(url,{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -495,40 +594,29 @@ async function aggregateCount(filters){const r=await runAggregation(filters,[{al
 async function aggregateSum(filters,field){const r=await runAggregation(filters,[{alias:'sum',kind:'sum',field}]);return Number(r.sum||0)}
 
 async function loadDashboardAggregates(){
-  const active=[fieldFilter('deleted','EQUAL',false)],sold=[...active,fieldFilter('sold','EQUAL',true)],paid=[...sold,fieldFilter('paid','EQUAL',true)],unpaid=[...sold,fieldFilter('paid','EQUAL',false)];
-  const now=new Date(),start=new Date(now.getFullYear(),now.getMonth(),now.getDate()),end=new Date(start.getTime()+86400000);
-  const today=[...sold,fieldFilter('activated_at','GREATER_THAN_OR_EQUAL',start),fieldFilter('activated_at','LESS_THAN',end)],expired=[...sold,fieldFilter('expiresAt','LESS_THAN_OR_EQUAL',now)];
-  const [total,soldCount,revenue,cost,unpaidSum,todaySales,todayRevenue,expiredCount]=await Promise.all([
-    aggregateCount(active),aggregateCount(sold),aggregateSum(paid,'price'),aggregateSum(paid,'cost'),
-    aggregateSum(unpaid,'price'),aggregateCount(today),aggregateSum(today,'price'),aggregateCount(expired)
-  ]);
-  return {total,sold:soldCount,available:Math.max(0,total-soldCount),revenue,profit:revenue-cost,unpaid:unpaidSum,todaySales,todayRevenue,expired:expiredCount,updatedAt:Date.now()};
+  return calculateInventoryStats(await ensureAllCodesLoaded());
 }
 
 async function ensureExpiryMigration(){
   if(expiryMigrationPromise)return expiryMigrationPromise;
   expiryMigrationPromise=(async()=>{
-    const metaRef=db.collection('settings').doc('maintenance_v3'),meta=await metaRef.get();
+    const ownerId=currentOwnerId();
+    const metaRef=userMaintenanceRef(ownerId),meta=await metaRef.get();
     if(meta.exists&&meta.data().expiresAtMigrated===true)return;
-    let cursor=null;
-    while(true){
-      let q=db.collection('products').where('sold','==',true).limit(400);
-      if(cursor)q=q.startAfter(cursor);
-      const snap=await q.get();if(!snap.docs.length)break;
+    const rows=await ensureAllCodesLoaded();
+    const sold=rows.filter(item=>item.deleted!==true&&item.sold===true);
+    for(let i=0;i<sold.length;i+=400){
       const batch=db.batch();let writes=0;
-      snap.docs.forEach(doc=>{
-        const item=doc.data();if(item.deleted===true)return;
+      sold.slice(i,i+400).forEach(item=>{
         const start=getActivatedDate(item.activated_at);if(!start)return;
         const end=new Date(start.getTime());
         if(String(item.duration||'').includes('شهري'))end.setMonth(end.getMonth()+1);
         else end.setFullYear(end.getFullYear()+1);
-        batch.update(doc.ref,{expiresAt:firebase.firestore.Timestamp.fromDate(end)});writes++;
+        batch.update(db.collection('products').doc(item.id),{expiresAt:firebase.firestore.Timestamp.fromDate(end)});writes++;
       });
       if(writes)await batch.commit();
-      cursor=snap.docs[snap.docs.length-1];
-      if(snap.docs.length<400)break;
     }
-    await metaRef.set({expiresAtMigrated:true,updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});
+    await metaRef.set({ownerId,expiresAtMigrated:true,updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});
   })().catch(e=>{expiryMigrationPromise=null;throw e});
   return expiryMigrationPromise;
 }
@@ -536,23 +624,70 @@ async function ensureExpiryMigration(){
 async function ensureAllCodesLoaded(){
   if(Array.isArray(allCodesForStats))return allCodesForStats;
   if(allCodesLoading)return allCodesLoading;
-  allCodesLoading=db.collection('products').get().then(s=>{
-    allCodesForStats=s.docs.map(d=>({id:d.id,...d.data()}));
+  allCodesLoading=(async()=>{
+    let docs=(await ownedProducts().get()).docs;
+    // Pre-multi-user rows may not carry ownerId. When the scoped query comes
+    // back empty, read the unscoped collection once and keep only unowned rows
+    // so the pre-existing inventory stays visible.
+    if(!docs.length){
+      try{
+        const legacySnap=await db.collection('products').get();
+        docs=legacySnap.docs.filter(d=>d.data().ownerId===undefined);
+      }catch(error){
+        console.warn('Legacy product lookup unavailable',error);
+      }
+    }
+    allCodesForStats=docs.map(d=>{
+      const data=d.data();
+      return {id:d.id,...data,product_name:getProductName(data)};
+    });
     return allCodesForStats;
-  }).catch(e=>{allCodesLoading=null;throw e});
+  })().catch(e=>{allCodesLoading=null;throw e});
   return allCodesLoading;
 }
 
 function invalidateAllCodesCache(){allCodesForStats=null;allCodesLoading=null}
 
+function calculateInventoryStats(rows){
+  // This is the canonical inventory rule used by the product page: records
+  // are active unless they are explicitly marked deleted. Do not require a
+  // legacy record to contain deleted:false or sold:false.
+  const active=rows.filter(item=>item.deleted!==true);
+  const sold=active.filter(item=>item.sold===true);
+  const available=active.filter(item=>item.sold!==true);
+  const paid=sold.filter(item=>item.paid!==false);
+  const unpaid=sold.filter(item=>item.paid===false);
+  const now=new Date();
+  const start=new Date(now.getFullYear(),now.getMonth(),now.getDate());
+  const end=new Date(start.getTime()+86400000);
+  const today=sold.filter(item=>{
+    const activated=getActivatedDate(item.activated_at);
+    return activated&&activated>=start&&activated<end;
+  });
+  const sum=(items,field)=>items.reduce((total,item)=>total+(Number(item[field])||0),0);
+  const revenue=sum(paid,'price');
+  const cost=sum(paid,'cost');
+  return {
+    total:active.length,
+    sold:sold.length,
+    available:available.length,
+    revenue,
+    profit:revenue-cost,
+    unpaid:sum(unpaid,'price'),
+    todaySales:today.length,
+    todayRevenue:sum(today,'price'),
+    expired:sold.filter(isCodeExpired).length,
+    updatedAt:Date.now()
+  };
+}
+
 async function getProductStats(name){
   if(productStatsCache[name])return productStatsCache[name];
   if(productStatsPromises[name])return productStatsPromises[name];
   productStatsPromises[name]=(async()=>{
-    const active=[fieldFilter('deleted','EQUAL',false),fieldFilter('product_name','EQUAL',name)];
-    const sold=[...active,fieldFilter('sold','EQUAL',true)];
-    const [total,soldCount]=await Promise.all([aggregateCount(active),aggregateCount(sold)]);
-    const d={total,available:Math.max(0,total-soldCount),sold:soldCount};
+    const rows=await ensureAllCodesLoaded();
+    const s=calculateInventoryStats(rows.filter(item=>getProductName(item)===name));
+    const d={total:s.total,available:s.available,sold:s.sold};
     productStatsCache[name]=d;delete productStatsPromises[name];return d;
   })().catch(e=>{delete productStatsPromises[name];console.warn('product stats',name,e);return {total:0,available:0,sold:0}});
   return productStatsPromises[name];
@@ -639,21 +774,27 @@ function closeMoreSheet(){document.getElementById('moreSheet').classList.remove(
 async function renderProductList(){
   const q=((document.getElementById('products-search')?.value||document.getElementById('home-product-search')?.value)||'').trim().toLowerCase();
   const targets=[document.getElementById('products-list'),document.getElementById('home-products')];
-  targets.forEach(t=>{if(t)t.innerHTML='<div class="loading"><span class="spinner"></span>جارٍ تحميل المنتجات...</div>'});
   const names=Object.keys(productsMap).filter(p=>p.toLowerCase().includes(q));
-  document.getElementById('products-count-label').textContent=`${names.length} منتج`;
-  await warmProductStats(names);
-  targets.forEach(t=>{if(t)t.innerHTML=''});
-  names.forEach(p=>{
-    const s=productStatsCache[p]||{total:0,available:0,sold:0};
-    document.getElementById('products-list')?.appendChild(createProductTile(p,s));
-    document.getElementById('home-products')?.appendChild(createProductTile(p,s));
-  });
-  if(!names.length){
-    const empty=document.createElement('div');empty.className='empty-state';empty.textContent='لا توجد منتجات مطابقة.';
-    document.getElementById('products-list')?.appendChild(empty.cloneNode(true));
-    document.getElementById('home-products')?.appendChild(empty);
-  }
+  const renderId=++productListRenderId;
+  const paint=()=>{
+    if(renderId!==productListRenderId)return;
+    document.getElementById('products-count-label').textContent=`${names.length} منتج`;
+    targets.forEach(t=>{if(t)t.innerHTML=''});
+    names.forEach(p=>{
+      const s=productStatsCache[p]||{total:0,available:0,sold:0};
+      document.getElementById('products-list')?.appendChild(createProductTile(p,s));
+      document.getElementById('home-products')?.appendChild(createProductTile(p,s));
+    });
+    if(!names.length){
+      const empty=document.createElement('div');empty.className='empty-state';empty.textContent='لا توجد منتجات مطابقة.';
+      document.getElementById('products-list')?.appendChild(empty.cloneNode(true));
+      document.getElementById('home-products')?.appendChild(empty);
+    }
+  };
+  // Cards are the primary content. Render them immediately; statistics are
+  // supplementary and must not hide products when aggregation is slow/fails.
+  paint();
+  warmProductStats(names).then(paint).catch(error=>console.warn('product statistics unavailable',error));
   updateProductSearchClear();
 }
 
@@ -695,19 +836,18 @@ async function loadProductPage(){
   loading.classList.remove('hidden');list.innerHTML='';
   document.getElementById('product-search-note').classList.add('hidden');
   try{
-    let query=db.collection('products').where('product_name','==',currentProduct);
-    if(currentProductFilter==='available')query=query.where('sold','==',false);
-    else if(currentProductFilter==='sold'||currentProductFilter==='unpaid'||currentProductFilter==='expired')query=query.where('sold','==',true);
-    const cursor=pageCursorStack[currentPage-1];
-    if(cursor)query=query.startAfter(cursor);
-    const snap=await query.limit(currentPageSize).get();
+    // Load the owner's full inventory once and filter/paginate in memory so we
+    // never depend on composite indexes (ownerId + product_name + sold).
+    const rows=await ensureAllCodesLoaded();
     if(req!==productPageRequestId)return;
-    let items=snap.docs.map(d=>({id:d.id,...d.data()})).filter(x=>x.deleted!==true);
+    let items=rows.filter(item=>getProductName(item)===currentProduct&&item.deleted!==true);
+    if(currentProductFilter==='available')items=items.filter(x=>x.sold!==true);
+    else if(currentProductFilter==='sold'||currentProductFilter==='unpaid'||currentProductFilter==='expired')items=items.filter(x=>x.sold===true);
     if(currentProductFilter==='unpaid')items=items.filter(x=>x.paid===false);
     else if(currentProductFilter==='expired')items=items.filter(x=>isCodeExpired(x));
-    currentPageItems=items;
-    currentLastCursor=snap.docs.length?snap.docs[snap.docs.length-1]:null;
-    pageHasNext=snap.docs.length===currentPageSize;
+    const start=(currentPage-1)*currentPageSize;
+    currentPageItems=items.slice(start,start+currentPageSize);
+    pageHasNext=start+currentPageSize<items.length;
     document.getElementById('product-page-visible').textContent=formatNumber(currentPageItems.length);
     document.getElementById('page-label').textContent=`الصفحة ${currentPage}`;
     document.getElementById('product-page-number').textContent=String(currentPage);
@@ -771,8 +911,8 @@ function setProductFilter(filter,btn){
 }
 
 function changePageSize(){currentPageSize=Number(document.getElementById('page-size').value)||50;currentPage=1;pageCursorStack=[null];loadProductPage()}
-function goNextPage(){if(!pageHasNext||!currentLastCursor)return;pageCursorStack.push(currentLastCursor);currentPage++;loadProductPage();window.scrollTo({top:0,behavior:'smooth'})}
-function goPrevPage(){if(currentPage<=1)return;pageCursorStack.pop();currentPage--;loadProductPage();window.scrollTo({top:0,behavior:'smooth'})}
+function goNextPage(){if(!pageHasNext)return;currentPage++;loadProductPage();window.scrollTo({top:0,behavior:'smooth'})}
+function goPrevPage(){if(currentPage<=1)return;currentPage--;loadProductPage();window.scrollTo({top:0,behavior:'smooth'})}
 
 async function runExactProductSearch(){
   const q=String(document.getElementById('code-search').value||'').trim();
@@ -781,22 +921,18 @@ async function runExactProductSearch(){
   note.classList.add('hidden');
   document.getElementById('product-loading').classList.remove('hidden');
   try{
-    const codeQuery=await db.collection('products')
-      .where('product_name','==',currentProduct)
-      .where('code','==',q)
-      .limit(50)
-      .get();
+    const allCodes=await ensureAllCodesLoaded();
+    const normalizedQ=q.toLowerCase().trim();
     const found=new Map();
-    codeQuery.docs.forEach(d=>{
-      const item={id:d.id,...d.data()};
-      if(item.deleted!==true)found.set(d.id,item);
+    allCodes.forEach(item=>{
+      if(item.deleted===true)return;
+      if(getProductName(item)!==currentProduct)return;
+      if(normalizeCodeForCompare(item.code)===normalizeCodeForCompare(q))found.set(item.id,item);
     });
     if(found.size===0){
-      const allCodes=await ensureAllCodesLoaded();
-      const normalizedQ=q.toLowerCase().trim();
       allCodes.forEach(item=>{
         if(item.deleted===true)return;
-        if(item.product_name!==currentProduct)return;
+        if(getProductName(item)!==currentProduct)return;
         const phone=String(item.customer_phone||'').toLowerCase();
         const name=String(item.customer_name||'').toLowerCase();
         if(phone.includes(normalizedQ)||name.includes(normalizedQ))found.set(item.id,item);
@@ -896,6 +1032,7 @@ async function saveBatchCodes(){
   if(!lines.length)return showToast('أدخل كودًا واحدًا على الأقل');
   if(!Number.isFinite(cost)||cost<0)return showToast('التكلفة غير صحيحة');
   try{
+    const ownerId=currentOwnerId();
     const all=await ensureAllCodesLoaded();
     const existing=new Set(all.filter(x=>x.deleted!==true).map(x=>normalizeCodeForCompare(x.code)));
     const seen=new Set(),unique=[];
@@ -910,7 +1047,7 @@ async function saveBatchCodes(){
       unique.slice(i,i+400).forEach(code=>{
         const ref=db.collection('products').doc();
         batch.set(ref,{
-          product_name:product,code,cost,duration,sold:false,paid:true,price:0,
+          ownerId,product_name:product,code,cost,duration,sold:false,paid:true,price:0,
           activated_at:'',deleted:false,createdAt:firebase.firestore.FieldValue.serverTimestamp()
         });
       });
@@ -955,6 +1092,7 @@ function toggleCustomerFields(){
 function closeModal(id){document.getElementById(id).classList.remove('active')}
 
 async function saveEditCode(){
+  const ownerId=currentOwnerId();
   const id=document.getElementById('edit-id').value;
   const product=document.getElementById('edit-product-type').value;
   const code=document.getElementById('edit-code-val').value.trim();
@@ -962,7 +1100,7 @@ async function saveEditCode(){
   const sold=document.getElementById('edit-status').value==='true';
   const oldSold=document.getElementById('edit-existing-sold').value==='true';
   const current=currentPageItems.find(x=>x.id===id)||(await ensureAllCodesLoaded()).find(x=>x.id===id);
-  if(!current)return showToast('الكود غير موجود');
+  if(!current||current.ownerId!==ownerId)return showToast('الكود غير موجود');
   if(!code||!Number.isFinite(cost)||cost<0)return showToast('تحقق من الكود والتكلفة');
   const all=await ensureAllCodesLoaded();
   if(all.find(x=>x.id!==id&&x.deleted!==true&&normalizeCodeForCompare(x.code)===normalizeCodeForCompare(code)))return showToast('هذا الكود موجود مسبقًا');
@@ -1003,6 +1141,7 @@ async function moveToTrash(id){
     let item=currentPageItems.find(x=>x.id===id);
     if(!item){const all=await ensureAllCodesLoaded();item=all.find(x=>x.id===id)}
     if(!item)return showToast('الكود غير موجود');
+    requireOwnedCode(item);
     await db.collection('products').doc(id).update({deleted:true,deleted_at:firebase.firestore.Timestamp.now()});
     invalidateAllCodesCache();productStatsCache={};
     showToast('تم نقل الكود للسلة');
@@ -1016,6 +1155,7 @@ async function restoreCode(id){
     const all=await ensureAllCodesLoaded();
     const item=all.find(x=>x.id===id);
     if(!item)return showToast('الكود غير موجود');
+    requireOwnedCode(item);
     const duplicate=all.find(x=>x.id!==id&&x.deleted!==true&&normalizeCodeForCompare(x.code)===normalizeCodeForCompare(item.code));
     if(duplicate)return showToast('لا يمكن الاسترجاع: الكود موجود بالفعل');
     await db.collection('products').doc(id).update({deleted:false,deleted_at:firebase.firestore.FieldValue.delete()});
@@ -1028,6 +1168,7 @@ async function restoreCode(id){
 async function permanentDelete(id){
   if(!confirm('تحذير: سيتم حذف الكود نهائيًا ولن يمكنك استرجاعه. هل أنت متأكد؟'))return;
   try{
+    requireOwnedCode((await ensureAllCodesLoaded()).find(item=>item.id===id));
     await db.collection('products').doc(id).delete();
     invalidateAllCodesCache();productStatsCache={};
     showToast('تم الحذف نهائيًا');
@@ -1040,14 +1181,14 @@ async function openTrashModal(){
   list.innerHTML='<div class="loading"><span class="spinner"></span>جارٍ التحميل...</div>';
   document.getElementById('trashModal').classList.add('active');
   try{
-    const snap=await db.collection('products').where('deleted','==',true).limit(100).get();
+    const all=await ensureAllCodesLoaded();
+    const items=all.filter(x=>x.deleted===true).slice(0,100);
     list.innerHTML='';
-    if(!snap.docs.length){
+    if(!items.length){
       list.innerHTML='<div class="empty-state">سلة المهملات فارغة</div>';
       return;
     }
-    snap.docs.forEach(d=>{
-      const item={id:d.id,...d.data()};
+    items.forEach(item=>{
       const row=document.createElement('div');row.className='trash-item';
       const info=document.createElement('div');info.style.cssText='min-width:0;flex:1';
       const code=document.createElement('div');code.style.cssText='font-weight:bold;font-family:monospace';code.textContent=item.code||'—';
@@ -1092,8 +1233,9 @@ async function editProductCost(name){
   const cost=Number(v);
   if(!Number.isFinite(cost)||cost<0)return showToast('التكلفة غير صحيحة');
   try{
+    const ownerId=currentOwnerId();
     productsMap[name]=cost;
-    await db.collection('settings').doc('categories_v2').set({map:productsMap});
+    await userSettingsRef(ownerId).set({ownerId,map:productsMap},{merge:true});
     openManageProductsModal();
   }catch(e){console.error(e);showToast('تعذر تحديث التكلفة')}
 }
@@ -1105,8 +1247,9 @@ async function addNewProduct(){
   if(!Number.isFinite(cost)||cost<0)return showToast('التكلفة غير صحيحة');
   if(productsMap[name]!==undefined)return showToast('المنتج موجود مسبقًا');
   try{
+    const ownerId=currentOwnerId();
     productsMap[name]=cost;
-    await db.collection('settings').doc('categories_v2').set({map:productsMap});
+    await userSettingsRef(ownerId).set({ownerId,map:productsMap},{merge:true});
     document.getElementById('new-product-name').value='';
     document.getElementById('new-product-cost').value='';
     openManageProductsModal();renderProductList();
@@ -1120,7 +1263,8 @@ async function removeProductCategory(name){
   if(!confirm(`هل أنت متأكد من حذف ${name}؟`))return;
   const map={...productsMap};delete map[name];
   try{
-    await db.collection('settings').doc('categories_v2').set({map});
+    const ownerId=currentOwnerId();
+    await userSettingsRef(ownerId).set({ownerId,map},{merge:true});
     showToast('تم حذف المنتج');
   }catch(e){console.error(e);showToast('تعذر حذف المنتج')}
 }
@@ -1185,7 +1329,7 @@ async function backupData(){
       version:2,exportedAt:new Date().toISOString(),productsMap:{...productsMap},
       products:all.map(item=>({
         id:item.id,
-        data:Object.fromEntries(Object.entries(item).filter(([k])=>k!=='id').map(([k,v])=>[k,timestampToBackupValue(v)]))
+        data:Object.fromEntries(Object.entries(item).filter(([k])=>k!=='id'&&k!=='ownerId').map(([k,v])=>[k,timestampToBackupValue(v)]))
       }))
     };
     await downloadJson(`code-manager-backup_${new Date().toISOString().replace(/[:.]/g,'-')}.json`,backup);
@@ -1197,16 +1341,18 @@ async function handleRestoreFile(event){
   const input=event.target,file=input.files?.[0];
   if(!file)return;
   try{
+    const ownerId=currentOwnerId();
     const backup=JSON.parse(await file.text());
     if(!backup||!Array.isArray(backup.products)||!backup.productsMap)throw new Error('invalid backup');
     if(!confirm('سيتم استبدال بيانات الأكواد والمنتجات بالنسخة الاحتياطية. هل تريد المتابعة؟'))return;
-    const current=await db.collection('products').get();
+    const current=await ownedProducts().get();
     const keep=new Set(),writes=[];
     for(const entry of backup.products){
       const ref=entry.id?db.collection('products').doc(String(entry.id)):db.collection('products').doc();
       keep.add(ref.id);
       const data={};
       Object.keys(entry.data||{}).forEach(k=>data[k]=backupValueToFirestore(entry.data[k]));
+      data.ownerId=ownerId;
       writes.push({ref,data});
     }
     for(let i=0;i<writes.length;i+=400){
@@ -1221,7 +1367,7 @@ async function handleRestoreFile(event){
       dels.slice(i,i+400).forEach(ref=>batch.delete(ref));
       await batch.commit();
     }
-    await db.collection('settings').doc('categories_v2').set({map:backup.productsMap});
+    await userSettingsRef(ownerId).set({ownerId,map:normalizeProductsMap(backup.productsMap)},{merge:true});
     invalidateAllCodesCache();productStatsCache={};
     showToast('تمت استعادة النسخة بنجاح');
     await refreshStats();
